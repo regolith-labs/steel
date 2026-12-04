@@ -15,21 +15,27 @@ where
     T: Discriminator + Pod,
 {
     fn try_from_bytes(data: &[u8]) -> Result<&Self, ProgramError> {
-        if Self::discriminator().ne(&data[0]) {
-            return Err(solana_program::program_error::ProgramError::InvalidAccountData);
+        // Short buffers used to panic on `data[0]` / `data[8..]`. Reject them.
+        let body_at = 8;
+        if data.len() < body_at + std::mem::size_of::<Self>() {
+            return Err(ProgramError::InvalidAccountData);
         }
-        bytemuck::try_from_bytes::<Self>(&data[8..]).or(Err(
-            solana_program::program_error::ProgramError::InvalidAccountData,
-        ))
+        if Self::discriminator().ne(&data[0]) {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        bytemuck::try_from_bytes::<Self>(&data[body_at..]).or(Err(ProgramError::InvalidAccountData))
     }
 
     fn try_from_bytes_mut(data: &mut [u8]) -> Result<&mut Self, ProgramError> {
-        if Self::discriminator().ne(&data[0]) {
-            return Err(solana_program::program_error::ProgramError::InvalidAccountData);
+        let body_at = 8;
+        if data.len() < body_at + std::mem::size_of::<Self>() {
+            return Err(ProgramError::InvalidAccountData);
         }
-        bytemuck::try_from_bytes_mut::<Self>(&mut data[8..]).or(Err(
-            solana_program::program_error::ProgramError::InvalidAccountData,
-        ))
+        if Self::discriminator().ne(&data[0]) {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        bytemuck::try_from_bytes_mut::<Self>(&mut data[body_at..])
+            .or(Err(ProgramError::InvalidAccountData))
     }
 }
 
@@ -49,24 +55,35 @@ where
     T: Discriminator + Pod,
 {
     fn try_header_from_bytes(data: &[u8]) -> Result<(&Self, &[u8]), ProgramError> {
+        let header_len = 8 + std::mem::size_of::<T>();
+        // `data[0]` and `split_at` panic when the buffer is shorter than the header.
+        if data.len() < header_len {
+            return Err(ProgramError::InvalidAccountData);
+        }
         if Self::discriminator().ne(&data[0]) {
-            return Err(solana_program::program_error::ProgramError::InvalidAccountData);
+            return Err(ProgramError::InvalidAccountData);
         }
         let (prefix, remainder) = data[8..].split_at(std::mem::size_of::<T>());
         Ok((
-            bytemuck::try_from_bytes::<Self>(prefix).or(Err(
-                solana_program::program_error::ProgramError::InvalidAccountData,
-            ))?,
+            bytemuck::try_from_bytes::<Self>(prefix).or(Err(ProgramError::InvalidAccountData))?,
             remainder,
         ))
     }
 
     fn try_header_from_bytes_mut(data: &mut [u8]) -> Result<(&mut Self, &mut [u8]), ProgramError> {
+        let header_len = 8 + std::mem::size_of::<T>();
+        if data.len() < header_len {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        // The read path checks the discriminator. The write path used to skip it,
+        // so any account type could be parsed as this header and then mutated.
+        if Self::discriminator().ne(&data[0]) {
+            return Err(ProgramError::InvalidAccountData);
+        }
         let (prefix, remainder) = data[8..].split_at_mut(std::mem::size_of::<T>());
         Ok((
-            bytemuck::try_from_bytes_mut::<Self>(prefix).or(Err(
-                solana_program::program_error::ProgramError::InvalidAccountData,
-            ))?,
+            bytemuck::try_from_bytes_mut::<Self>(prefix)
+                .or(Err(ProgramError::InvalidAccountData))?,
             remainder,
         ))
     }
@@ -115,6 +132,28 @@ mod tests {
             })
             .unwrap();
         assert_eq!(5, foo.field[0]);
+    }
+
+    #[test]
+    fn header_mut_rejects_wrong_discriminator() {
+        let mut data = [0u8; 32];
+        data[0] = 9;
+        let result = GenericallySizedTypeHeader::try_header_from_bytes_mut(&mut data);
+        assert_eq!(result.err(), Some(ProgramError::InvalidAccountData));
+    }
+
+    #[test]
+    fn header_mut_rejects_short_buffer() {
+        let mut data = [0u8; 4];
+        let result = GenericallySizedTypeHeader::try_header_from_bytes_mut(&mut data);
+        assert_eq!(result.err(), Some(ProgramError::InvalidAccountData));
+    }
+
+    #[test]
+    fn try_from_bytes_rejects_short_buffer() {
+        let data = [7u8; 4];
+        let result = TestType::try_from_bytes(&data);
+        assert_eq!(result.err(), Some(ProgramError::InvalidAccountData));
     }
 
     #[repr(C)]

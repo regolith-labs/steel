@@ -9,7 +9,9 @@ use crate::consts::*;
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, IntoPrimitive, TryFromPrimitive)]
 pub enum {name_typecase}Account {
-    Counter = 0
+    // Discriminator 0 matches a zeroed program-owned account, including one
+    // created by `allocate_account` before its data is initialized.
+    Counter = 1
 }
 
 /// Fetch PDA of the counter account.
