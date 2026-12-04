@@ -15,6 +15,10 @@ where
     T: Discriminator + Pod,
 {
     fn try_from_bytes(data: &[u8]) -> Result<&Self, ProgramError> {
+        // Short buffers used to panic on `data[0]` / `data[8..]`.
+        if data.len() < 8 + std::mem::size_of::<Self>() {
+            return Err(ProgramError::InvalidAccountData);
+        }
         if Self::discriminator().ne(&data[0]) {
             return Err(solana_program::program_error::ProgramError::InvalidAccountData);
         }
@@ -24,6 +28,9 @@ where
     }
 
     fn try_from_bytes_mut(data: &mut [u8]) -> Result<&mut Self, ProgramError> {
+        if data.len() < 8 + std::mem::size_of::<Self>() {
+            return Err(ProgramError::InvalidAccountData);
+        }
         if Self::discriminator().ne(&data[0]) {
             return Err(solana_program::program_error::ProgramError::InvalidAccountData);
         }
@@ -49,6 +56,9 @@ where
     T: Discriminator + Pod,
 {
     fn try_header_from_bytes(data: &[u8]) -> Result<(&Self, &[u8]), ProgramError> {
+        if data.len() < 8 + std::mem::size_of::<T>() {
+            return Err(ProgramError::InvalidAccountData);
+        }
         if Self::discriminator().ne(&data[0]) {
             return Err(solana_program::program_error::ProgramError::InvalidAccountData);
         }
@@ -62,6 +72,10 @@ where
     }
 
     fn try_header_from_bytes_mut(data: &mut [u8]) -> Result<(&mut Self, &mut [u8]), ProgramError> {
+        // Length only. The missing discriminator check is H-3 and is not part of this change.
+        if data.len() < 8 + std::mem::size_of::<T>() {
+            return Err(ProgramError::InvalidAccountData);
+        }
         let (prefix, remainder) = data[8..].split_at_mut(std::mem::size_of::<T>());
         Ok((
             bytemuck::try_from_bytes_mut::<Self>(prefix).or(Err(
@@ -115,6 +129,18 @@ mod tests {
             })
             .unwrap();
         assert_eq!(5, foo.field[0]);
+    }
+
+    #[test]
+    fn try_from_bytes_rejects_short_buffer() {
+        let data = [7u8; 4];
+        assert!(TestType::try_from_bytes(&data).is_err());
+    }
+
+    #[test]
+    fn header_mut_rejects_short_buffer() {
+        let mut data = [0u8; 4];
+        assert!(GenericallySizedTypeHeader::try_header_from_bytes_mut(&mut data).is_err());
     }
 
     #[repr(C)]
