@@ -1,6 +1,6 @@
 # steel (Solana program framework)
 
-Read before changing anything here. Full map: `repo-map.md` in the playbook skill. Process: the `playbook` skill.
+Read before changing anything here. The launcher follows the ORE engineering playbook; this file is the repo-local copy of the rules that matter here.
 
 ## What this repo is, and is not
 Framework used by every ORE program: account, instruction, error and event macros, parsers, CPI helpers, optional SPL feature, `Numeric` type. Workspace v4.0.9: `lib/` (published `steel`) and `cli/` (`steel-cli`: `new`, `build`, `test`, `clean`, `keys`).
@@ -15,13 +15,13 @@ Framework used by every ORE program: account, instruction, error and event macro
 | How it behaves in a deployed program | the consuming program repo |
 
 ## Local build and test
-- `cargo test` in this repo. Programs use `steel build` / `steel test` or `cargo build-sbf`.
-- Publishing to crates.io, and bumping pins in programs, is Nick's. A bump only reaches mainnet when a program upgrade ships it.
+- `cargo test --locked` in this repo (needs `pkg-config` and `libssl-dev`: `steel-cli` builds `openssl-sys`).
+- A new `steel` version is published by Nick only. Every consumer listed above pins to it afterwards, in its own repo and tier; a pin bump reaches mainnet only with a program upgrade.
 
 ## Risk tier
-**Normal** for the crate itself. Raise it to **High** (full reviewer panel, spec to Nick) when the change alters macros, parsers, CPI helpers or `Numeric`, because every program inherits it. A pin bump inside a program belongs to that program's tier.
+**High** for all of steel: every program inherits it, so the full reviewer panel runs and behavior changes go to Nick as a spec before any code. A pin bump inside a program belongs to that program's tier.
 The README says the framework is under active development and unaudited: keep changes small and tested.
-- Check every consumer in the neighbors table before reporting a behavior change.
+- Check every consumer listed above before reporting a behavior change.
 
 ## Process for every change
 1. Confirm this is the right repo (rule below). Read this file, then the task brief.
