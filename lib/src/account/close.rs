@@ -6,6 +6,11 @@ pub trait CloseAccount<'info> {
 
 impl<'info> CloseAccount<'info> for AccountInfo<'info> {
     fn close(&self, to: &AccountInfo<'info>) -> Result<(), ProgramError> {
+        // `as_account*` holds this RefCell. Probe it before moving lamports so a
+        // rejected close does not leave a half-applied transfer when the caller
+        // forgets to propagate the error.
+        drop(self.try_borrow_mut_data()?);
+
         // Return rent lamports.
         **to.lamports.borrow_mut() += self.lamports();
         **self.lamports.borrow_mut() = 0;
