@@ -16,7 +16,8 @@ Framework used by every ORE program: account, instruction, error and event macro
 
 ## Local build and test
 - `cargo test --locked` in this repo (needs `pkg-config` and `libssl-dev`: `steel-cli` builds `openssl-sys`).
-- A new `steel` version is published by Nick only. Every consumer listed above pins to it afterwards, in its own repo and tier; a pin bump reaches mainnet only with a program upgrade.
+- A new `steel` version is published by Nick only. Every consumer listed above pins to it afterwards.
+- Each pin bump lives in the consumer's own repo and tier, and reaches mainnet only with a program upgrade.
 
 ## Risk tier
 **High** for all of steel: every program inherits it, so the full reviewer panel runs and behavior changes go to Nick as a spec before any code. A pin bump inside a program belongs to that program's tier.
