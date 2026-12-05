@@ -107,12 +107,22 @@ impl AsSpl for AccountInfo<'_> {
         owner: &Pubkey,
         mint: &Pubkey,
     ) -> Result<TokenAccount, ProgramError> {
-        self.has_address(
-            &spl_associated_token_account::get_associated_token_address_with_program_id(
-                owner, mint, self.owner,
-            ),
-        )?
-        .as_token_account()
+        let token_account = self
+            .has_address(
+                &spl_associated_token_account::get_associated_token_address_with_program_id(
+                    owner, mint, self.owner,
+                ),
+            )?
+            .as_token_account()?;
+        // The ATA address is derived from `owner`, but `SetAuthority` on legacy
+        // SPL Token can change the account's owner field afterwards.
+        if token_account.owner().ne(owner) {
+            return Err(trace(
+                "Associated token account owner does not match",
+                ProgramError::InvalidAccountData,
+            ));
+        }
+        Ok(token_account)
     }
 }
 
@@ -253,5 +263,85 @@ impl AccountValidation for TokenAccount {
         F: Fn(&Self) -> bool,
     {
         panic!("not implemented")
+    }
+}
+
+#[cfg(test)]
+mod ata_tests {
+    use solana_program::{
+        account_info::AccountInfo, program_error::ProgramError, program_option::COption,
+        program_pack::Pack, pubkey::Pubkey,
+    };
+
+    use super::AsSpl;
+
+    fn pack_legacy(owner: Pubkey) -> Vec<u8> {
+        let mut raw = vec![0u8; spl_token::state::Account::LEN];
+        let account = spl_token::state::Account {
+            mint: Pubkey::new_unique(),
+            owner,
+            amount: 4,
+            delegate: COption::None,
+            state: spl_token::state::AccountState::Initialized,
+            is_native: COption::None,
+            delegated_amount: 0,
+            close_authority: COption::None,
+        };
+        account.pack_into_slice(&mut raw);
+        raw
+    }
+
+    #[test]
+    fn associated_token_account_rejects_reassigned_owner() {
+        let wallet = Pubkey::new_unique();
+        let mint = Pubkey::new_unique();
+        let ata = spl_associated_token_account::get_associated_token_address_with_program_id(
+            &wallet,
+            &mint,
+            &spl_token::ID,
+        );
+        let mut raw = pack_legacy(Pubkey::new_unique());
+        let program = spl_token::ID;
+        let mut lamports = 1u64;
+        let info = AccountInfo::new(
+            &ata,
+            false,
+            false,
+            &mut lamports,
+            &mut raw,
+            &program,
+            false,
+            0,
+        );
+        assert_eq!(
+            info.as_associated_token_account(&wallet, &mint).err(),
+            Some(ProgramError::InvalidAccountData)
+        );
+    }
+
+    #[test]
+    fn associated_token_account_accepts_matching_owner() {
+        let wallet = Pubkey::new_unique();
+        let mint = Pubkey::new_unique();
+        let ata = spl_associated_token_account::get_associated_token_address_with_program_id(
+            &wallet,
+            &mint,
+            &spl_token::ID,
+        );
+        let mut raw = pack_legacy(wallet);
+        let program = spl_token::ID;
+        let mut lamports = 1u64;
+        let info = AccountInfo::new(
+            &ata,
+            false,
+            false,
+            &mut lamports,
+            &mut raw,
+            &program,
+            false,
+            0,
+        );
+        let account = info.as_associated_token_account(&wallet, &mint).unwrap();
+        assert_eq!(account.amount(), 4);
     }
 }
