@@ -175,3 +175,16 @@ fn stub_file(template: &str, path: &Path, project_name: &String) -> io::Result<(
     fs::write(path, content)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn template_counter_discriminator_is_not_zero() {
+        let src = include_str!("template/api_src_state_mod_rs");
+        assert!(src.contains("Counter = 1"));
+        assert!(!src.contains("Counter = 0"));
+        let readme = include_str!("../../README.md");
+        assert!(readme.contains("Counter = 1"));
+        assert!(!readme.contains("Counter = 0"));
+    }
+}
