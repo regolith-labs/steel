@@ -77,29 +77,23 @@ pub fn sync_keypair(_args: ProgramKeysArgs) -> anyhow::Result<()> {
     let project_name = get_project_name()?;
     let formatted = project_name.replace("-", "_");
     let deploy_kp_path = format!("./target/deploy/{}-keypair.json", formatted);
-    let deploy_kp_contents = fs::read_to_string(deploy_kp_path.clone())?;
+    let deploy_kp_contents = fs::read_to_string(&deploy_kp_path)?;
     let keypair_bytes: Vec<u8> = serde_json::from_str(&deploy_kp_contents)?;
-    let public_key = Keypair::from_bytes(&keypair_bytes)?.pubkey();
+    let keypair = Keypair::from_bytes(&keypair_bytes)?;
+    let public_key = keypair.pubkey();
 
     // check if it matches lib.rs
     let lib_rs_contents = fs::read_to_string("./api/src/lib.rs")?;
     let found = lib_rs_contents.find(public_key.to_string().as_str());
     if found.is_some() {
-        println!("program keys already synced: {}", public_key.to_string());
+        println!("program keys already synced: {}", public_key);
         return Ok(());
     }
 
-    // update with this keypair in lib.rs
-    let new_key = Keypair::new();
-    replace_prog_id(new_key.insecure_clone().into())?;
-    let mut lib_rs = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(deploy_kp_path)?;
-    lib_rs.write_all(&format!("{:?}", new_key.to_bytes()).as_bytes())?;
-    lib_rs.flush()?;
-    println!("program keys synced to: {}", new_key.pubkey().to_string());
+    // Sync writes the existing deploy pubkey into declare_id!. Generating a new
+    // keypair here discarded the deploy key and orphaned the program address.
+    replace_prog_id(Some(keypair))?;
+    println!("program keys synced to: {}", public_key);
 
     Ok(())
 }
