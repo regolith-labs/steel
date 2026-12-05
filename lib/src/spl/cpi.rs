@@ -924,9 +924,11 @@ pub fn approve<'info>(
     token_program: &AccountInfo<'info>,
     amount: u64,
 ) -> ProgramResult {
+    // Use the provided token program. Hardcoding `spl_token::ID` sends a
+    // Token-2022 approve at the legacy token program, which rejects it.
     solana_program::program::invoke(
-        &spl_token::instruction::approve(
-            &spl_token::ID,
+        &spl_token_2022::instruction::approve(
+            token_program.key,
             source_info.key,
             delegate_info.key,
             owner_info.key,
@@ -947,14 +949,17 @@ pub fn approve<'info>(
 pub fn approve_signed<'info>(
     source_info: &AccountInfo<'info>,
     delegate_info: &AccountInfo<'info>,
+    authority_info: &AccountInfo<'info>,
     token_program: &AccountInfo<'info>,
     amount: u64,
     seeds: &[&[u8]],
 ) -> ProgramResult {
-    let bump = Pubkey::find_program_address(seeds, &spl_token::ID).1;
+    // The bump belongs to the authority PDA's owning program, not the token program.
+    let bump = Pubkey::find_program_address(seeds, authority_info.owner).1;
     approve_signed_with_bump(
         source_info,
         delegate_info,
+        authority_info,
         token_program,
         amount,
         seeds,
@@ -966,6 +971,7 @@ pub fn approve_signed<'info>(
 pub fn approve_signed_with_bump<'info>(
     source_info: &AccountInfo<'info>,
     delegate_info: &AccountInfo<'info>,
+    authority_info: &AccountInfo<'info>,
     token_program: &AccountInfo<'info>,
     amount: u64,
     seeds: &[&[u8]],
@@ -973,17 +979,18 @@ pub fn approve_signed_with_bump<'info>(
 ) -> ProgramResult {
     invoke_signed_with_bump(
         &spl_token_2022::instruction::approve(
-            &token_program.key,
+            token_program.key,
             source_info.key,
             delegate_info.key,
-            delegate_info.key,
-            &[delegate_info.key],
+            authority_info.key,
+            &[authority_info.key],
             amount,
         )?,
         &[
             token_program.clone(),
             source_info.clone(),
             delegate_info.clone(),
+            authority_info.clone(),
         ],
         seeds,
         bump,
@@ -995,43 +1002,74 @@ pub fn approve_checked<'info>(
     source_info: &AccountInfo<'info>,
     mint_info: &AccountInfo<'info>,
     delegate_info: &AccountInfo<'info>,
+    authority_info: &AccountInfo<'info>,
     token_program: &AccountInfo<'info>,
     amount: u64,
     decimals: u8,
 ) -> ProgramResult {
+    // `approve_checked` argument order is source, mint, delegate, owner.
+    // Passing mint then source swaps the two accounts, and the delegate is not the owner.
     solana_program::program::invoke(
-        &spl_token_2022::instruction::approve_checked(
-            &token_program.key,
-            mint_info.key,
-            source_info.key,
-            delegate_info.key,
-            delegate_info.key,
-            &[delegate_info.key],
+        &approve_checked_instruction(
+            source_info,
+            mint_info,
+            delegate_info,
+            authority_info,
+            token_program,
             amount,
             decimals,
         )?,
         &[
             token_program.clone(),
-            mint_info.clone(),
             source_info.clone(),
+            mint_info.clone(),
             delegate_info.clone(),
+            authority_info.clone(),
         ],
+    )
+}
+
+pub(crate) fn approve_checked_instruction<'info>(
+    source_info: &AccountInfo<'info>,
+    mint_info: &AccountInfo<'info>,
+    delegate_info: &AccountInfo<'info>,
+    authority_info: &AccountInfo<'info>,
+    token_program: &AccountInfo<'info>,
+    amount: u64,
+    decimals: u8,
+) -> Result<solana_program::instruction::Instruction, solana_program::program_error::ProgramError> {
+    spl_token_2022::instruction::approve_checked(
+        token_program.key,
+        source_info.key,
+        mint_info.key,
+        delegate_info.key,
+        authority_info.key,
+        &[authority_info.key],
+        amount,
+        decimals,
     )
 }
 
 #[inline(always)]
 pub fn approve_checked_signed<'info>(
     source_info: &AccountInfo<'info>,
+    mint_info: &AccountInfo<'info>,
     delegate_info: &AccountInfo<'info>,
+    authority_info: &AccountInfo<'info>,
     token_program: &AccountInfo<'info>,
     amount: u64,
+    decimals: u8,
     seeds: &[&[u8]],
 ) -> ProgramResult {
-    let bump = Pubkey::find_program_address(seeds, &spl_token::ID).1;
-    approve_signed_with_bump(
+    // This used to call unchecked `approve` and drop `decimals`.
+    let bump = Pubkey::find_program_address(seeds, authority_info.owner).1;
+    approve_checked_signed_with_bump(
         source_info,
+        mint_info,
         delegate_info,
+        authority_info,
         token_program,
+        decimals,
         amount,
         seeds,
         bump,
@@ -1043,6 +1081,7 @@ pub fn approve_checked_signed_with_bump<'info>(
     source_info: &AccountInfo<'info>,
     mint_info: &AccountInfo<'info>,
     delegate_info: &AccountInfo<'info>,
+    authority_info: &AccountInfo<'info>,
     token_program: &AccountInfo<'info>,
     decimals: u8,
     amount: u64,
@@ -1050,17 +1089,22 @@ pub fn approve_checked_signed_with_bump<'info>(
     bump: u8,
 ) -> ProgramResult {
     invoke_signed_with_bump(
-        &spl_token_2022::instruction::approve_checked(
-            &token_program.key,
-            source_info.key,
-            mint_info.key,
-            delegate_info.key,
-            delegate_info.key,
-            &[delegate_info.key],
+        &approve_checked_instruction(
+            source_info,
+            mint_info,
+            delegate_info,
+            authority_info,
+            token_program,
             amount,
             decimals,
         )?,
-        &[source_info.clone(), delegate_info.clone()],
+        &[
+            token_program.clone(),
+            source_info.clone(),
+            mint_info.clone(),
+            delegate_info.clone(),
+            authority_info.clone(),
+        ],
         seeds,
         bump,
     )
@@ -1072,16 +1116,32 @@ pub fn initialize_multisig<'info>(
     multisig_info: &AccountInfo<'info>,
     signer_info: &AccountInfo<'info>,
     token_program: &AccountInfo<'info>,
-    n: u8,
+    m: u8,
 ) -> ProgramResult {
+    // `initialize_multisig` (v1) also requires the rent sysvar, which this
+    // helper does not take, and the previous account list omitted the multisig
+    // itself. `initialize_multisig2` is the same instruction without rent.
     solana_program::program::invoke(
-        &spl_token_2022::instruction::initialize_multisig(
-            &token_program.key,
-            multisig_info.key,
-            &[signer_info.key],
-            n,
-        )?,
-        &[token_program.clone(), signer_info.clone()],
+        &initialize_multisig_instruction(multisig_info, signer_info, token_program, m)?,
+        &[
+            token_program.clone(),
+            multisig_info.clone(),
+            signer_info.clone(),
+        ],
+    )
+}
+
+pub(crate) fn initialize_multisig_instruction<'info>(
+    multisig_info: &AccountInfo<'info>,
+    signer_info: &AccountInfo<'info>,
+    token_program: &AccountInfo<'info>,
+    m: u8,
+) -> Result<solana_program::instruction::Instruction, solana_program::program_error::ProgramError> {
+    spl_token_2022::instruction::initialize_multisig2(
+        token_program.key,
+        multisig_info.key,
+        &[signer_info.key],
+        m,
     )
 }
 
@@ -1093,7 +1153,9 @@ pub fn initialize_multisig_signed<'info>(
     m: u8, // number of multi signtures
     seeds: &[&[u8]],
 ) -> ProgramResult {
-    let bump = Pubkey::find_program_address(seeds, &spl_token::ID).1;
+    // Derive the bump from the signer account's owner. `spl_token::ID` is not
+    // the program that owns a user PDA.
+    let bump = Pubkey::find_program_address(seeds, signer_info.owner).1;
     initialize_multisig_signed_with_bump(multisig_info, signer_info, token_program, m, seeds, bump)
 }
 
@@ -1107,13 +1169,12 @@ pub fn initialize_multisig_signed_with_bump<'info>(
     bump: u8,
 ) -> ProgramResult {
     invoke_signed_with_bump(
-        &spl_token_2022::instruction::initialize_multisig(
-            &token_program.key,
-            multisig_info.key,
-            &[signer_info.key],
-            m,
-        )?,
-        &[token_program.clone(), signer_info.clone()],
+        &initialize_multisig_instruction(multisig_info, signer_info, token_program, m)?,
+        &[
+            token_program.clone(),
+            multisig_info.clone(),
+            signer_info.clone(),
+        ],
         seeds,
         bump,
     )
@@ -1130,8 +1191,11 @@ pub fn sync_native(account_info: &AccountInfo) -> ProgramResult {
 
 #[inline(always)]
 pub fn sync_native_signed(account_info: &AccountInfo, seeds: &[&[u8]]) -> ProgramResult {
-    let bump = Pubkey::find_program_address(seeds, &spl_token::ID).1;
-    sync_native_signed_with_bump(account_info, seeds, bump)
+    // `SyncNative` has no authority. Deriving a bump under `spl_token::ID` and
+    // calling `invoke_signed` rejects the CPI whenever that bump is wrong,
+    // which is almost always. Seeds are accepted so existing callers compile.
+    let _ = seeds;
+    sync_native(account_info)
 }
 
 #[inline(always)]
@@ -1140,12 +1204,8 @@ pub fn sync_native_signed_with_bump(
     seeds: &[&[u8]],
     bump: u8,
 ) -> ProgramResult {
-    invoke_signed_with_bump(
-        &spl_token_2022::instruction::sync_native(account_info.owner, account_info.key)?,
-        &[account_info.clone()],
-        seeds,
-        bump,
-    )
+    let _ = (seeds, bump);
+    sync_native(account_info)
 }
 
 #[inline(always)]

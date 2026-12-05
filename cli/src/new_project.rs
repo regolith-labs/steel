@@ -36,6 +36,12 @@ pub fn new_project(args: NewArgs) -> anyhow::Result<()> {
     //      - Generate docs link
 
     let base_path = Path::new(&project_name);
+    if base_path.exists() {
+        anyhow::bail!(
+            "directory '{}' already exists; refusing to overwrite it",
+            project_name
+        );
+    }
     stub_workspace(base_path, &project_name, no_git)?;
     stub_api(base_path, &project_name)?;
     stub_program(base_path, &project_name)?;

@@ -145,13 +145,31 @@ pub fn allocate_account_with_bump<'a, 'info>(
     seeds: &[&[u8]],
     bump: u8,
 ) -> ProgramResult {
-    // Validate seeds.
-    let pda = Pubkey::find_program_address(seeds, owner);
-    if target_account.key.ne(&pda.0) {
+    // `owner` is both the account owner assigned below and the program id the
+    // PDA is derived from. A PDA derived by this program but owned by another
+    // program cannot be created here; build that with `invoke_signed` directly.
+    //
+    // Validate the caller-supplied bump with `create_program_address`.
+    // `find_program_address` ignores `bump`, so a wrong bump used to pass this
+    // check and the helper did not save the canonical-bump search.
+    let bump_seed = [bump];
+    let mut seeds_with_bump = Vec::with_capacity(seeds.len() + 1);
+    seeds_with_bump.extend_from_slice(seeds);
+    seeds_with_bump.push(&bump_seed);
+    let pda = match Pubkey::create_program_address(&seeds_with_bump, owner) {
+        Ok(address) => address,
+        Err(_) => {
+            return Err(trace(
+                "Account bump is not valid for these seeds",
+                ProgramError::InvalidSeeds,
+            ));
+        }
+    };
+    if target_account.key.ne(&pda) {
         return Err(trace(
             format!(
                 "Account has invalid seeds {} != {}",
-                target_account.key, pda.0
+                target_account.key, pda
             )
             .as_str(),
             ProgramError::InvalidSeeds,
