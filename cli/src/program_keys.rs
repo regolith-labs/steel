@@ -2,6 +2,7 @@ use solana_sdk::{signature::Keypair, signer::Signer};
 use std::{
     fs::{self},
     io::Write,
+    os::unix::fs::OpenOptionsExt,
 };
 
 use crate::{
@@ -51,10 +52,12 @@ pub fn new_keypair(_args: ProgramKeysArgs) -> anyhow::Result<()> {
     let formatted = project_name.replace("-", "_");
     let deploy_kp_path = format!("./target/deploy/{}-keypair.json", formatted);
 
+    // 0o600: the process umask otherwise leaves this keypair world-readable.
     let mut lib_rs = fs::OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(true)
+        .mode(0o600)
         .open(deploy_kp_path)?;
     lib_rs.write_all(&format!("{:?}", new_key.to_bytes()).as_bytes())?;
     lib_rs.flush()?;

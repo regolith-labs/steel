@@ -18,7 +18,9 @@ clap = { features = ["derive", "env"], version = "4.4" }
 clap_v3 = { version = "3", package = "clap" }
 anyhow = "1"
 colored = "2.0"
-git2 = "0.16"
+# 0.19+ pulls in the libgit2 fix for RUSTSEC-2024-0013. SSH support is unused
+# (`Repository::init` only) and would require a system OpenSSL.
+git2 = { version = "0.19", default-features = false }
 fixed = "=1.28"
 half = "=2.4.1"
 indicatif = "0.17"

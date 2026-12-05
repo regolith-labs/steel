@@ -11,7 +11,7 @@ use args::*;
 use build_project::*;
 use clap::{command, Parser, Subcommand};
 use clean_project::*;
-use config::{load_client_and_signer, CommitmentLevel};
+use config::CommitmentLevel;
 use new_project::*;
 use program_keys::*;
 use test_project::*;
@@ -58,12 +58,13 @@ pub struct Args {
 
 fn main() -> anyhow::Result<()> {
     let Args {
-        keypair,
-        url,
-        commitment,
+        keypair: _keypair,
+        url: _url,
+        commitment: _commitment,
         command,
     } = Args::parse();
-    let (_url, _signer) = load_client_and_signer(url, commitment, keypair)?;
+    // No current subcommand talks to RPC. Loading the wallet here made
+    // `steel new` fail when the Solana CLI config or keypair was missing.
     match command {
         Command::Build(args) => build_project(args),
         Command::Clean(args) => clean_project(args),
