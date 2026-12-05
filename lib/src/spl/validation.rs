@@ -39,23 +39,17 @@ impl AsSpl for AccountInfo<'_> {
                 ))?;
                 Ok(Mint::V0(mint))
             },
-            spl_token_2022::ID => unsafe {
-                // Validate account data length.
+            spl_token_2022::ID => {
+                // Exact `Mint::LEN` rejects every Token-2022 mint that carries
+                // extensions. `StateWithExtensions` checks the account type.
+                // This is not the multisig bug below; extension mints already
+                // failed closed. Same unpack so both paths agree.
                 let data = self.try_borrow_data()?;
-                if data.len() != spl_token_2022::state::Mint::LEN {
-                    return Err(trace(
-                        "Mint data length is invalid",
-                        ProgramError::InvalidAccountData,
-                    ));
-                }
-
-                // Deserialize account data.
-                let mint = spl_token_2022::state::Mint::unpack(std::slice::from_raw_parts(
-                    data.as_ptr(),
-                    spl_token_2022::state::Mint::LEN,
-                ))?;
-                Ok(Mint::V1(mint))
-            },
+                let mint = spl_token_2022::extension::StateWithExtensions::<
+                    spl_token_2022::state::Mint,
+                >::unpack(&data)?;
+                Ok(Mint::V1(mint.base))
+            }
             _ => return Err(ProgramError::InvalidAccountOwner),
         }
     }
@@ -80,23 +74,18 @@ impl AsSpl for AccountInfo<'_> {
                 ))?;
                 Ok(TokenAccount::V0(account))
             },
-            spl_token_2022::ID => unsafe {
-                // Validate account data length.
+            spl_token_2022::ID => {
+                // `len >= 165` plus unpacking the first 165 bytes accepts a
+                // Token-2022 multisig. Signer pubkeys are attacker-chosen, so
+                // the parsed owner and amount are not a real token account.
+                // `StateWithExtensions` rejects `Multisig::LEN` and checks the
+                // account-type byte on extended accounts.
                 let data = self.try_borrow_data()?;
-                if data.len() < spl_token_2022::state::Account::LEN {
-                    return Err(trace(
-                        "Token account data length is invalid",
-                        ProgramError::InvalidAccountData,
-                    ));
-                }
-
-                // Deserialize account data.
-                let account = spl_token_2022::state::Account::unpack(std::slice::from_raw_parts(
-                    data.as_ptr(),
-                    spl_token_2022::state::Account::LEN,
-                ))?;
-                Ok(TokenAccount::V1(account))
-            },
+                let account = spl_token_2022::extension::StateWithExtensions::<
+                    spl_token_2022::state::Account,
+                >::unpack(&data)?;
+                Ok(TokenAccount::V1(account.base))
+            }
             _ => return Err(ProgramError::InvalidAccountOwner),
         }
     }
@@ -253,5 +242,88 @@ impl AccountValidation for TokenAccount {
         F: Fn(&Self) -> bool,
     {
         panic!("not implemented")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use solana_program::{
+        account_info::AccountInfo, program_error::ProgramError, program_option::COption,
+        program_pack::Pack, pubkey::Pubkey,
+    };
+
+    use super::AsSpl;
+
+    fn info<'a>(
+        key: &'a Pubkey,
+        owner: &'a Pubkey,
+        lamports: &'a mut u64,
+        data: &'a mut [u8],
+    ) -> AccountInfo<'a> {
+        AccountInfo::new(key, false, false, lamports, data, owner, false, 0)
+    }
+
+    #[test]
+    fn token2022_multisig_is_not_a_token_account() {
+        let mut raw = vec![0u8; spl_token_2022::state::Multisig::LEN];
+        let multisig = spl_token_2022::state::Multisig {
+            m: 1,
+            n: 1,
+            is_initialized: true,
+            signers: [Pubkey::new_unique(); 11],
+        };
+        multisig.pack_into_slice(&mut raw);
+        let key = Pubkey::new_unique();
+        let owner = spl_token_2022::ID;
+        let mut lamports = 1u64;
+        let account = info(&key, &owner, &mut lamports, &mut raw);
+        assert_eq!(
+            account.as_token_account().err(),
+            Some(ProgramError::InvalidAccountData)
+        );
+    }
+
+    #[test]
+    fn token2022_account_still_unpacks() {
+        let mut raw = vec![0u8; spl_token_2022::state::Account::LEN];
+        let owner = Pubkey::new_unique();
+        let account = spl_token_2022::state::Account {
+            mint: Pubkey::new_unique(),
+            owner,
+            amount: 99,
+            delegate: COption::None,
+            state: spl_token_2022::state::AccountState::Initialized,
+            is_native: COption::None,
+            delegated_amount: 0,
+            close_authority: COption::None,
+        };
+        account.pack_into_slice(&mut raw);
+        let key = Pubkey::new_unique();
+        let program = spl_token_2022::ID;
+        let mut lamports = 1u64;
+        let info = info(&key, &program, &mut lamports, &mut raw);
+        let unpacked = info.as_token_account().unwrap();
+        assert_eq!(unpacked.owner(), owner);
+        assert_eq!(unpacked.amount(), 99);
+    }
+
+    #[test]
+    fn plain_token2022_mint_still_unpacks() {
+        let mut raw = vec![0u8; spl_token_2022::state::Mint::LEN];
+        let mint = spl_token_2022::state::Mint {
+            mint_authority: COption::None,
+            supply: 10,
+            decimals: 6,
+            is_initialized: true,
+            freeze_authority: COption::None,
+        };
+        mint.pack_into_slice(&mut raw);
+        let key = Pubkey::new_unique();
+        let program = spl_token_2022::ID;
+        let mut lamports = 1u64;
+        let info = info(&key, &program, &mut lamports, &mut raw);
+        let unpacked = info.as_mint().unwrap();
+        assert_eq!(unpacked.supply(), 10);
+        assert_eq!(unpacked.decimals(), 6);
     }
 }
