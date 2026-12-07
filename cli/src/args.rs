@@ -16,7 +16,7 @@ pub struct BuildArgs {}
 pub struct TestArgs {
     /// Run tests without capturing output
     #[arg(long)]
-    pub nocapture: bool
+    pub nocapture: bool,
 }
 
 #[derive(Parser, Debug)]

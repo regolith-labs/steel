@@ -27,3 +27,6 @@ pub use solana_program::{
     sysvar::Sysvar,
 };
 pub use thiserror::Error;
+
+#[cfg(test)]
+mod security_tests;

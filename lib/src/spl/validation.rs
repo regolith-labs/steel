@@ -22,8 +22,7 @@ impl AsSpl for AccountInfo<'_> {
     #[track_caller]
     fn as_mint(&self) -> Result<Mint, ProgramError> {
         match *self.owner {
-            spl_token::ID => unsafe {
-                // Validate account data length.
+            spl_token::ID => {
                 let data = self.try_borrow_data()?;
                 if data.len() != spl_token::state::Mint::LEN {
                     return Err(trace(
@@ -31,40 +30,27 @@ impl AsSpl for AccountInfo<'_> {
                         ProgramError::InvalidAccountData,
                     ));
                 }
-
-                // Deserialize account data.
-                let mint = spl_token::state::Mint::unpack(std::slice::from_raw_parts(
-                    data.as_ptr(),
-                    spl_token::state::Mint::LEN,
-                ))?;
+                let mint = spl_token::state::Mint::unpack(&data)?;
                 Ok(Mint::V0(mint))
-            },
-            spl_token_2022::ID => unsafe {
-                // Validate account data length.
+            }
+            spl_token_2022::ID => {
+                // Exact `Mint::LEN` rejects every Token-2022 mint that carries
+                // extensions (transfer fee, metadata, ...). `StateWithExtensions`
+                // checks the account type and rejects multisig-sized accounts.
                 let data = self.try_borrow_data()?;
-                if data.len() != spl_token_2022::state::Mint::LEN {
-                    return Err(trace(
-                        "Mint data length is invalid",
-                        ProgramError::InvalidAccountData,
-                    ));
-                }
-
-                // Deserialize account data.
-                let mint = spl_token_2022::state::Mint::unpack(std::slice::from_raw_parts(
-                    data.as_ptr(),
-                    spl_token_2022::state::Mint::LEN,
-                ))?;
-                Ok(Mint::V1(mint))
-            },
-            _ => return Err(ProgramError::InvalidAccountOwner),
+                let mint = spl_token_2022::extension::StateWithExtensions::<
+                    spl_token_2022::state::Mint,
+                >::unpack(&data)?;
+                Ok(Mint::V1(mint.base))
+            }
+            _ => Err(ProgramError::InvalidAccountOwner),
         }
     }
 
     #[track_caller]
     fn as_token_account(&self) -> Result<TokenAccount, ProgramError> {
         match *self.owner {
-            spl_token::ID => unsafe {
-                // Validate account data length.
+            spl_token::ID => {
                 let data = self.try_borrow_data()?;
                 if data.len() != spl_token::state::Account::LEN {
                     return Err(trace(
@@ -72,32 +58,22 @@ impl AsSpl for AccountInfo<'_> {
                         ProgramError::InvalidAccountData,
                     ));
                 }
-
-                // Deserialize account data.
-                let account = spl_token::state::Account::unpack(std::slice::from_raw_parts(
-                    data.as_ptr(),
-                    spl_token::state::Account::LEN,
-                ))?;
+                let account = spl_token::state::Account::unpack(&data)?;
                 Ok(TokenAccount::V0(account))
-            },
-            spl_token_2022::ID => unsafe {
-                // Validate account data length.
+            }
+            spl_token_2022::ID => {
+                // `len >= 165` plus unpacking the first 165 bytes accepts a
+                // Token-2022 multisig. Its signer pubkeys are attacker-chosen, so
+                // the parsed mint/owner/amount are not a real token account.
+                // `StateWithExtensions` rejects `Multisig::LEN` and checks the
+                // account-type byte on extended accounts.
                 let data = self.try_borrow_data()?;
-                if data.len() < spl_token_2022::state::Account::LEN {
-                    return Err(trace(
-                        "Token account data length is invalid",
-                        ProgramError::InvalidAccountData,
-                    ));
-                }
-
-                // Deserialize account data.
-                let account = spl_token_2022::state::Account::unpack(std::slice::from_raw_parts(
-                    data.as_ptr(),
-                    spl_token_2022::state::Account::LEN,
-                ))?;
-                Ok(TokenAccount::V1(account))
-            },
-            _ => return Err(ProgramError::InvalidAccountOwner),
+                let account = spl_token_2022::extension::StateWithExtensions::<
+                    spl_token_2022::state::Account,
+                >::unpack(&data)?;
+                Ok(TokenAccount::V1(account.base))
+            }
+            _ => Err(ProgramError::InvalidAccountOwner),
         }
     }
 
@@ -107,12 +83,22 @@ impl AsSpl for AccountInfo<'_> {
         owner: &Pubkey,
         mint: &Pubkey,
     ) -> Result<TokenAccount, ProgramError> {
-        self.has_address(
-            &spl_associated_token_account::get_associated_token_address_with_program_id(
-                owner, mint, self.owner,
-            ),
-        )?
-        .as_token_account()
+        let token_account = self
+            .has_address(
+                &spl_associated_token_account::get_associated_token_address_with_program_id(
+                    owner, mint, self.owner,
+                ),
+            )?
+            .as_token_account()?;
+        // The ATA address is derived from `owner`, but `SetAuthority` on legacy
+        // SPL Token can change the account's owner field afterwards.
+        if token_account.owner().ne(owner) {
+            return Err(trace(
+                "Associated token account owner does not match",
+                ProgramError::InvalidAccountData,
+            ));
+        }
+        Ok(token_account)
     }
 }
 
@@ -164,7 +150,8 @@ impl AccountValidation for Mint {
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        // `Mint` is a decoded copy. Mutating it does not write the account.
+        Err(ProgramError::InvalidArgument)
     }
 
     fn assert_mut_err<F>(
@@ -175,14 +162,14 @@ impl AccountValidation for Mint {
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        Err(ProgramError::InvalidArgument)
     }
 
     fn assert_mut_msg<F>(&mut self, _condition: F, _msg: &str) -> Result<&mut Self, ProgramError>
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        Err(ProgramError::InvalidArgument)
     }
 }
 
@@ -234,7 +221,8 @@ impl AccountValidation for TokenAccount {
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        // `TokenAccount` is a decoded copy. Mutating it does not write the account.
+        Err(ProgramError::InvalidArgument)
     }
 
     fn assert_mut_err<F>(
@@ -245,13 +233,13 @@ impl AccountValidation for TokenAccount {
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        Err(ProgramError::InvalidArgument)
     }
 
     fn assert_mut_msg<F>(&mut self, _condition: F, _msg: &str) -> Result<&mut Self, ProgramError>
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        Err(ProgramError::InvalidArgument)
     }
 }
