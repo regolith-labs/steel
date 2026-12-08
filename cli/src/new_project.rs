@@ -175,3 +175,13 @@ fn stub_file(template: &str, path: &Path, project_name: &String) -> io::Result<(
     fs::write(path, content)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn template_depends_on_steel_4() {
+        let src = include_str!("template/cargo_toml");
+        assert!(src.contains("steel = \"4.0\""));
+        assert!(!src.contains("steel = \"3.0\""));
+    }
+}
