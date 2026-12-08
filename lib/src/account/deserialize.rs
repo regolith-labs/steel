@@ -62,6 +62,11 @@ where
     }
 
     fn try_header_from_bytes_mut(data: &mut [u8]) -> Result<(&mut Self, &mut [u8]), ProgramError> {
+        // The read path checks the discriminator. Skipping it here lets any
+        // account type parse as this header on the write path.
+        if Self::discriminator().ne(&data[0]) {
+            return Err(ProgramError::InvalidAccountData);
+        }
         let (prefix, remainder) = data[8..].split_at_mut(std::mem::size_of::<T>());
         Ok((
             bytemuck::try_from_bytes_mut::<Self>(prefix).or(Err(
@@ -115,6 +120,14 @@ mod tests {
             })
             .unwrap();
         assert_eq!(5, foo.field[0]);
+    }
+
+    #[test]
+    fn header_mut_rejects_wrong_discriminator() {
+        let mut data = [0u8; 32];
+        data[0] = 9;
+        let result = GenericallySizedTypeHeader::try_header_from_bytes_mut(&mut data);
+        assert!(result.is_err());
     }
 
     #[repr(C)]
