@@ -60,7 +60,7 @@ macro_rules! account {
                 F: Fn(&Self) -> bool,
             {
                 if !condition(self) {
-                    return Err(trace(
+                    return Err($crate::trace(
                         "Account data is invalid",
                         solana_program::program_error::ProgramError::InvalidAccountData,
                     ));
@@ -78,7 +78,7 @@ macro_rules! account {
                 F: Fn(&Self) -> bool,
             {
                 if !condition(self) {
-                    return Err(trace("Account data is invalid", err));
+                    return Err($crate::trace("Account data is invalid", err));
                 }
                 Ok(self)
             }
@@ -93,7 +93,7 @@ macro_rules! account {
                 F: Fn(&Self) -> bool,
             {
                 if !condition(self) {
-                    return Err(trace(
+                    return Err($crate::trace(
                         format!("Account data is invalid: {}", msg).as_str(),
                         solana_program::program_error::ProgramError::InvalidAccountData,
                     ));
@@ -110,7 +110,7 @@ macro_rules! account {
                 F: Fn(&Self) -> bool,
             {
                 if !condition(self) {
-                    return Err(trace(
+                    return Err($crate::trace(
                         "Account data is invalid",
                         solana_program::program_error::ProgramError::InvalidAccountData,
                     ));
@@ -128,7 +128,7 @@ macro_rules! account {
                 F: Fn(&Self) -> bool,
             {
                 if !condition(self) {
-                    return Err(trace("Account data is invalid", err));
+                    return Err($crate::trace("Account data is invalid", err));
                 }
                 Ok(self)
             }
@@ -143,7 +143,7 @@ macro_rules! account {
                 F: Fn(&Self) -> bool,
             {
                 if !condition(self) {
-                    return Err(trace(
+                    return Err($crate::trace(
                         format!("Account data is invalid: {}", msg).as_str(),
                         solana_program::program_error::ProgramError::InvalidAccountData,
                     ));
