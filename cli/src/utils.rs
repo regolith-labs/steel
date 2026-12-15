@@ -154,13 +154,9 @@ pub fn replace_prog_id(new_key: Option<Keypair>) -> anyhow::Result<()> {
     let new_key = new_key.unwrap_or_else(Keypair::new);
     let lib_rs_path = "./api/src/lib.rs";
 
-    let mut contents = fs::read_to_string(lib_rs_path)?;
-    let offset = contents.find("declare_id!").unwrap_or(contents.len());
-    let offset_start = offset + 11;
-    let formatted_key = format!("(\"{}\");", new_key.pubkey().to_string().as_str());
-    contents.replace_range(offset_start.., &formatted_key);
+    let contents = fs::read_to_string(lib_rs_path)?;
+    let contents = replace_declare_id(&contents, &new_key.pubkey().to_string())?;
 
-    // write to file
     let mut lib_rs = fs::OpenOptions::new()
         .truncate(true)
         .write(true)
@@ -169,4 +165,44 @@ pub fn replace_prog_id(new_key: Option<Keypair>) -> anyhow::Result<()> {
     lib_rs.flush()?;
 
     Ok(())
+}
+
+/// Replaces the `declare_id!(...)` invocation and leaves the rest of the file intact.
+///
+/// The previous implementation deleted every byte after `declare_id!` and panicked
+/// when the macro was missing.
+pub fn replace_declare_id(contents: &str, pubkey: &str) -> anyhow::Result<String> {
+    let Some(start) = contents.find("declare_id!") else {
+        anyhow::bail!("declare_id! not found in api/src/lib.rs");
+    };
+    let Some(rel_end) = contents[start..].find(';') else {
+        anyhow::bail!("declare_id! is missing a terminating semicolon");
+    };
+    let end = start + rel_end + 1;
+    let mut updated = String::with_capacity(contents.len() + pubkey.len());
+    updated.push_str(&contents[..start]);
+    updated.push_str(&format!("declare_id!(\"{pubkey}\");"));
+    updated.push_str(&contents[end..]);
+    Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replace_declare_id;
+
+    #[test]
+    fn replace_declare_id_keeps_the_rest_of_the_file() {
+        let source = "use steel::*;\n\ndeclare_id!(\"old\");\n\npub mod state;\n";
+        let updated = replace_declare_id(source, "new").unwrap();
+        assert_eq!(
+            updated,
+            "use steel::*;\n\ndeclare_id!(\"new\");\n\npub mod state;\n"
+        );
+    }
+
+    #[test]
+    fn replace_declare_id_errors_when_missing() {
+        let err = replace_declare_id("fn main() {}", "new").unwrap_err();
+        assert!(err.to_string().contains("declare_id! not found"));
+    }
 }
