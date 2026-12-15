@@ -164,7 +164,8 @@ impl AccountValidation for Mint {
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        // Decoded copy. Mutating it does not write the account.
+        Err(ProgramError::InvalidArgument)
     }
 
     fn assert_mut_err<F>(
@@ -175,14 +176,16 @@ impl AccountValidation for Mint {
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        // Decoded copy. Mutating it does not write the account.
+        Err(ProgramError::InvalidArgument)
     }
 
     fn assert_mut_msg<F>(&mut self, _condition: F, _msg: &str) -> Result<&mut Self, ProgramError>
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        // Decoded copy. Mutating it does not write the account.
+        Err(ProgramError::InvalidArgument)
     }
 }
 
@@ -234,7 +237,8 @@ impl AccountValidation for TokenAccount {
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        // Decoded copy. Mutating it does not write the account.
+        Err(ProgramError::InvalidArgument)
     }
 
     fn assert_mut_err<F>(
@@ -245,13 +249,15 @@ impl AccountValidation for TokenAccount {
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        // Decoded copy. Mutating it does not write the account.
+        Err(ProgramError::InvalidArgument)
     }
 
     fn assert_mut_msg<F>(&mut self, _condition: F, _msg: &str) -> Result<&mut Self, ProgramError>
     where
         F: Fn(&Self) -> bool,
     {
-        panic!("not implemented")
+        // Decoded copy. Mutating it does not write the account.
+        Err(ProgramError::InvalidArgument)
     }
 }
