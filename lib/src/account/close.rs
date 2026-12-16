@@ -6,8 +6,13 @@ pub trait CloseAccount<'info> {
 
 impl<'info> CloseAccount<'info> for AccountInfo<'info> {
     fn close(&self, to: &AccountInfo<'info>) -> Result<(), ProgramError> {
-        // Return rent lamports.
-        **to.lamports.borrow_mut() += self.lamports();
+        // A wrapping add destroys lamports. The runtime would reject the
+        // transaction; returning an error here fails inside the program.
+        let to_next = to
+            .lamports()
+            .checked_add(self.lamports())
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        **to.lamports.borrow_mut() = to_next;
         **self.lamports.borrow_mut() = 0;
 
         // Assign system program as the owner
