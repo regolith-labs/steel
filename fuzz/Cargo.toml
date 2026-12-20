@@ -7,7 +7,7 @@ license.workspace = true
 homepage.workspace = true
 documentation.workspace = true
 repository.workspace = true
-readme.workspace = true
+readme = "README.md"
 keywords.workspace = true
 
 [dependencies]
@@ -15,7 +15,7 @@ litesvm = "=0.5.0"
 rand = "0.8"
 spl-associated-token-account.workspace = true
 spl-token.workspace = true
-steel = { path = "../lib" }
+steel = { path = "../lib", version = "4.0.9" }
 
 # litesvm 0.5.0 declares solana deps as "2.1.10" (caret → 2.x). Tilde pins stay on
 # 2.1.x so Cargo does not float to 2.2, while consumers on 2.1.15+ can unify upward.
