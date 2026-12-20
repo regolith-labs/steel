@@ -33,8 +33,14 @@ impl Numeric {
     }
 
     /// Returns the `Numeric` as a `u64`.
+    ///
+    /// Panics if the value is negative or does not fit in `u64`. `fixed`'s
+    /// `to_num` panics only when debug assertions are on, and wraps in release.
     pub fn to_u64(&self) -> u64 {
-        self.floor().to_i80f48().to_num::<u64>()
+        self.floor()
+            .to_i80f48()
+            .checked_to_num::<u64>()
+            .expect("Numeric::to_u64 out of range")
     }
 
     /// Creates a new `Numeric` from a `i64`.
@@ -44,8 +50,13 @@ impl Numeric {
     }
 
     /// Returns the `Numeric` as a `i64`.
+    ///
+    /// Panics if the value does not fit in `i64`. See [`Numeric::to_u64`].
     pub fn to_i64(&self) -> i64 {
-        self.floor().to_i80f48().to_num::<i64>()
+        self.floor()
+            .to_i80f48()
+            .checked_to_num::<i64>()
+            .expect("Numeric::to_i64 out of range")
     }
 
     /// Creates a new `Numeric` from an `I80F48`.
@@ -61,8 +72,12 @@ impl Numeric {
     }
 
     /// Creates a new `Numeric` from a fraction.
+    ///
+    /// Panics if `denominator` is zero or the quotient overflows.
     pub fn from_fraction(numerator: u64, denominator: u64) -> Self {
-        let f = I80F48::from_num(numerator) / I80F48::from_num(denominator);
+        let f = I80F48::from_num(numerator)
+            .checked_div(I80F48::from_num(denominator))
+            .expect("Numeric::from_fraction division by zero or overflow");
         Self::from_i80f48(f)
     }
 
@@ -101,7 +116,13 @@ impl Add for Numeric {
     type Output = Numeric;
 
     fn add(self, other: Numeric) -> Numeric {
-        Numeric::from_i80f48(self.to_i80f48() + other.to_i80f48())
+        // `I80F48`'s `+` wraps in release (`debug_assertions` off). Checked ops
+        // abort the transaction instead, independent of the caller's Cargo profile.
+        Numeric::from_i80f48(
+            self.to_i80f48()
+                .checked_add(other.to_i80f48())
+                .expect("Numeric addition overflow"),
+        )
     }
 }
 
@@ -109,7 +130,11 @@ impl Sub for Numeric {
     type Output = Numeric;
 
     fn sub(self, other: Numeric) -> Numeric {
-        Numeric::from_i80f48(self.to_i80f48() - other.to_i80f48())
+        Numeric::from_i80f48(
+            self.to_i80f48()
+                .checked_sub(other.to_i80f48())
+                .expect("Numeric subtraction overflow"),
+        )
     }
 }
 
@@ -117,7 +142,11 @@ impl Mul for Numeric {
     type Output = Numeric;
 
     fn mul(self, other: Numeric) -> Numeric {
-        Numeric::from_i80f48(self.to_i80f48() * other.to_i80f48())
+        Numeric::from_i80f48(
+            self.to_i80f48()
+                .checked_mul(other.to_i80f48())
+                .expect("Numeric multiplication overflow"),
+        )
     }
 }
 
@@ -125,7 +154,11 @@ impl Div for Numeric {
     type Output = Numeric;
 
     fn div(self, other: Numeric) -> Numeric {
-        Numeric::from_i80f48(self.to_i80f48() / other.to_i80f48())
+        Numeric::from_i80f48(
+            self.to_i80f48()
+                .checked_div(other.to_i80f48())
+                .expect("Numeric division by zero or overflow"),
+        )
     }
 }
 
@@ -245,5 +278,21 @@ mod tests {
         assert!(c <= a);
         assert_eq!(a, c);
         assert!(a != b);
+    }
+
+    #[test]
+    #[should_panic(expected = "Numeric::to_u64 out of range")]
+    fn to_u64_rejects_negative() {
+        // (1 - 2) is negative. Release builds of `fixed::to_num` wrap that to
+        // u64::MAX; debug builds panic, which is why a debug-only test hides it.
+        let wrapped = Numeric::from_u64(1) - Numeric::from_u64(2);
+        let _ = wrapped.to_u64();
+    }
+
+    #[test]
+    #[should_panic(expected = "Numeric addition overflow")]
+    fn add_rejects_overflow() {
+        let max = Numeric::from_i80f48(I80F48::MAX);
+        let _ = max + Numeric::ONE;
     }
 }
