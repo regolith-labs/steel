@@ -145,31 +145,12 @@ pub fn allocate_account_with_bump<'a, 'info>(
     seeds: &[&[u8]],
     bump: u8,
 ) -> ProgramResult {
-    // `owner` is both the account owner assigned below and the program id the
-    // PDA is derived from. A PDA derived by this program but owned by another
-    // program cannot be created here; build that with `invoke_signed` directly.
-    //
-    // Validate the caller-supplied bump with `create_program_address`.
-    // `find_program_address` ignores `bump`, so a wrong bump used to pass this
-    // check and the helper did not save the canonical-bump search.
-    let bump_seed = [bump];
-    let mut seeds_with_bump = Vec::with_capacity(seeds.len() + 1);
-    seeds_with_bump.extend_from_slice(seeds);
-    seeds_with_bump.push(&bump_seed);
-    let pda = match Pubkey::create_program_address(&seeds_with_bump, owner) {
-        Ok(address) => address,
-        Err(_) => {
-            return Err(trace(
-                "Account bump is not valid for these seeds",
-                ProgramError::InvalidSeeds,
-            ));
-        }
-    };
-    if target_account.key.ne(&pda) {
+    let pda = Pubkey::find_program_address(seeds, owner);
+    if target_account.key.ne(&pda.0) || bump != pda.1 {
         return Err(trace(
             format!(
-                "Account has invalid seeds {} != {}",
-                target_account.key, pda
+                "Account has invalid seeds/bump {} != {} or bump {} != {}",
+                target_account.key, pda.0, bump, pda.1
             )
             .as_str(),
             ProgramError::InvalidSeeds,
@@ -308,6 +289,78 @@ mod tests {
             &program,
             seeds,
             bump.wrapping_add(1),
+        );
+        assert_eq!(err.err(), Some(ProgramError::InvalidSeeds));
+    }
+
+    #[test]
+    fn non_canonical_pda_and_bump_are_rejected() {
+        let seeds: &[&[u8]] = &[b"vault"];
+        let (program, non_canonical_pda, non_canonical_bump) = (0..256)
+            .map(|_| {
+                let program = Pubkey::new_unique();
+                let (_canonical_pda, bump) = Pubkey::find_program_address(seeds, &program);
+                (program, bump)
+            })
+            .find_map(|(program, bump)| {
+                (0..bump).rev().find_map(|b| {
+                    let bump_seed = [b];
+                    let mut seeds_with_bump = Vec::with_capacity(seeds.len() + 1);
+                    seeds_with_bump.extend_from_slice(seeds);
+                    seeds_with_bump.push(&bump_seed);
+                    Pubkey::create_program_address(&seeds_with_bump, &program)
+                        .ok()
+                        .map(|pda| (program, pda, b))
+                })
+            })
+            .expect("expected a non-canonical PDA for some program id");
+
+        let system = solana_program::system_program::ID;
+        let payer_key = Pubkey::new_unique();
+        let mut target_lamports = 0u64;
+        let mut payer_lamports = 1_000_000u64;
+        let mut system_lamports = 1u64;
+        let mut target_data = [0u8; 0];
+        let mut payer_data = [0u8; 0];
+        let mut system_data = [0u8; 0];
+        let target = AccountInfo::new(
+            &non_canonical_pda,
+            false,
+            true,
+            &mut target_lamports,
+            &mut target_data,
+            &system,
+            false,
+            0,
+        );
+        let payer = AccountInfo::new(
+            &payer_key,
+            true,
+            true,
+            &mut payer_lamports,
+            &mut payer_data,
+            &system,
+            false,
+            0,
+        );
+        let system_info = AccountInfo::new(
+            &system,
+            false,
+            false,
+            &mut system_lamports,
+            &mut system_data,
+            &system,
+            true,
+            0,
+        );
+        let err = allocate_account_with_bump(
+            &target,
+            &system_info,
+            &payer,
+            16,
+            &program,
+            seeds,
+            non_canonical_bump,
         );
         assert_eq!(err.err(), Some(ProgramError::InvalidSeeds));
     }
