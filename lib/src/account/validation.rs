@@ -66,7 +66,9 @@ impl AccountInfoValidation for AccountInfo<'_> {
     #[track_caller]
     fn is_type<T: Discriminator>(&self, program_id: &Pubkey) -> Result<&Self, ProgramError> {
         self.has_owner(program_id)?;
-        if self.try_borrow_data()?[0].ne(&T::discriminator()) {
+        // An empty account has no discriminator byte. Indexing `[0]` panics.
+        let data = self.try_borrow_data()?;
+        if data.first() != Some(&T::discriminator()) {
             return Err(trace(
                 format!("Account is not of type {}", T::discriminator()).as_str(),
                 ProgramError::InvalidAccountData,
@@ -78,10 +80,8 @@ impl AccountInfoValidation for AccountInfo<'_> {
     #[track_caller]
     fn is_writable(&self) -> Result<&Self, ProgramError> {
         if !self.is_writable {
-            return Err(trace(
-                "Account is not writable",
-                ProgramError::MissingRequiredSignature,
-            ));
+            // Not a missing signature. The account cannot be written.
+            return Err(trace("Account is not writable", ProgramError::Immutable));
         }
         Ok(self)
     }
@@ -118,6 +118,73 @@ impl AccountInfoValidation for AccountInfo<'_> {
             ));
         }
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod footgun_tests {
+    use solana_program::{account_info::AccountInfo, program_error::ProgramError, pubkey::Pubkey};
+
+    use super::AccountInfoValidation;
+    use crate::{Discriminator, Pod, Zeroable};
+
+    #[repr(u8)]
+    #[derive(Clone, Copy, crate::IntoPrimitive, crate::TryFromPrimitive)]
+    enum Kind {
+        Counter = 1,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Pod, Zeroable)]
+    struct Counter {
+        value: u64,
+    }
+
+    impl Discriminator for Counter {
+        fn discriminator() -> u8 {
+            Kind::Counter.into()
+        }
+    }
+
+    #[test]
+    fn is_type_on_empty_account_returns_error() {
+        let program = Pubkey::new_unique();
+        let key = Pubkey::new_unique();
+        let mut lamports = 1u64;
+        let mut data = [0u8; 0];
+        let info = AccountInfo::new(
+            &key,
+            false,
+            false,
+            &mut lamports,
+            &mut data,
+            &program,
+            false,
+            0,
+        );
+        assert_eq!(
+            info.is_type::<Counter>(&program).err(),
+            Some(ProgramError::InvalidAccountData)
+        );
+    }
+
+    #[test]
+    fn is_writable_reports_immutable() {
+        let program = Pubkey::new_unique();
+        let key = Pubkey::new_unique();
+        let mut lamports = 1u64;
+        let mut data = [0u8; 1];
+        let info = AccountInfo::new(
+            &key,
+            false,
+            false,
+            &mut lamports,
+            &mut data,
+            &program,
+            false,
+            0,
+        );
+        assert_eq!(info.is_writable().err(), Some(ProgramError::Immutable));
     }
 }
 

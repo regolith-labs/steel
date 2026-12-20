@@ -81,8 +81,9 @@ use steel::*;
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, IntoPrimitive, TryFromPrimitive)]
 pub enum MyAccount {
-    Counter = 0,
-    Profile = 1,
+    // Start at 1. Discriminator 0 matches a zeroed account of this size.
+    Counter = 1,
+    Profile = 2,
 }
 
 #[repr(C)]

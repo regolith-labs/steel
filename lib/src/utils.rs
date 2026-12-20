@@ -57,10 +57,10 @@ pub fn bytes_to_string<const N: usize>(bytes: &[u8; N]) -> Result<String, Progra
     // Find the actual length by looking for the first zero or taking full length
     let actual_len = bytes.iter().position(|&b| b == 0).unwrap_or(N);
 
-    // Convert the slice up to actual_len to a string
-    Ok(String::from_utf8_lossy(&bytes[..actual_len])
-        .trim_matches('\0')
-        .to_string())
+    // `from_utf8_lossy` never returns the documented ERROR_INVALID_UTF8.
+    let text = std::str::from_utf8(&bytes[..actual_len])
+        .map_err(|_| ProgramError::Custom(ERROR_INVALID_UTF8))?;
+    Ok(text.trim_matches('\0').to_string())
 }
 
 pub const ERROR_STRING_TOO_LONG: u32 = 1;
@@ -101,4 +101,12 @@ fn test_bytes_to_string() {
     let result = bytes_to_string::<5>(&bytes);
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), "hi");
+
+    let mut invalid = [0u8; 4];
+    invalid[0] = 0xff;
+    let result = bytes_to_string::<4>(&invalid);
+    assert_eq!(
+        result.unwrap_err(),
+        ProgramError::Custom(ERROR_INVALID_UTF8)
+    );
 }

@@ -12,6 +12,7 @@ use solana_sdk::{commitment_config::CommitmentConfig, signer::Signer};
 /// 1. Passed in directly to this function.
 /// 2. Values specified in the Solana CLI config YAML file.
 /// 3. Values in `solana_cli_config::Config::default()`.
+#[allow(dead_code)]
 pub fn load_client_and_signer(
     client_url: Option<String>,
     commitment_arg: Option<CommitmentLevel>,
@@ -46,6 +47,7 @@ pub fn load_client_and_signer(
 
 /// Load a signer from a URI. This may be a remote wallet, a file, or a seed phrase passed in via command-line.
 /// Some URI schemes allow for specifying a derivation path via a query parameter in the form of: `?path=x/y`.
+#[allow(dead_code)]
 pub fn load_signer(signer_uri: &str) -> anyhow::Result<Box<dyn Signer + 'static>> {
     signer_from_path(
         &clap_v3::ArgMatches::default(),
@@ -57,6 +59,7 @@ pub fn load_signer(signer_uri: &str) -> anyhow::Result<Box<dyn Signer + 'static>
 }
 
 /// Load the Solana CLI config from its default location.
+#[allow(dead_code)]
 fn load_config() -> anyhow::Result<Config> {
     let config_file = solana_cli_config::CONFIG_FILE
         .as_ref()

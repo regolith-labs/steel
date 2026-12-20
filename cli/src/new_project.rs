@@ -36,6 +36,12 @@ pub fn new_project(args: NewArgs) -> anyhow::Result<()> {
     //      - Generate docs link
 
     let base_path = Path::new(&project_name);
+    if base_path.exists() {
+        anyhow::bail!(
+            "directory '{}' already exists; refusing to overwrite it",
+            project_name
+        );
+    }
     stub_workspace(base_path, &project_name, no_git)?;
     stub_api(base_path, &project_name)?;
     stub_program(base_path, &project_name)?;
@@ -174,4 +180,23 @@ fn stub_file(template: &str, path: &Path, project_name: &String) -> io::Result<(
         .replace("{name_libcase}", &to_lib_case(&project_name));
     fs::write(path, content)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn template_counter_discriminator_is_not_zero() {
+        let src = include_str!("template/api_src_state_mod_rs");
+        assert!(src.contains("Counter = 1"));
+        assert!(!src.contains("Counter = 0"));
+        let readme = include_str!("../../README.md");
+        assert!(readme.contains("Counter = 1"));
+        assert!(!readme.contains("Counter = 0"));
+    }
+    #[test]
+    fn template_depends_on_steel_4() {
+        let src = include_str!("template/cargo_toml");
+        assert!(src.contains("steel = \"4.0\""));
+        assert!(!src.contains("steel = \"3.0\""));
+    }
 }
