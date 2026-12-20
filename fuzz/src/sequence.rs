@@ -1,8 +1,8 @@
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::SeedableRng;
 use solana_sdk::signature::Keypair;
 
-use crate::env::{FuzzEnv, TxOutcome};
+use crate::env::{FuzzEnv, TxOutcome, TxOutcomeExt};
 
 #[derive(Debug)]
 pub struct GeneratedStep {
@@ -54,52 +54,26 @@ impl SequenceFuzzer {
         G: FnMut(&mut FuzzEnv, &mut StdRng, usize) -> Option<GeneratedStep>,
         I: FnMut(&FuzzEnv, usize) -> Result<(), String>,
     {
-        let mut rng = StdRng::seed_from_u64(self.seed);
-        let mut trace = Vec::new();
-
-        for step in 0..self.max_steps {
-            let Some(generated) = generate(env, &mut rng, step) else {
-                break;
-            };
-            trace.push(generated.label.clone());
-
-            let signer_refs: Vec<&Keypair> = generated.signers.iter().collect();
-            let outcome: TxOutcome = env.execute(&generated.instructions, &signer_refs);
-            if outcome.failed() {
-                return Err(SequenceFailure {
-                    seed: self.seed,
-                    step,
-                    trace,
-                    message: format!("transaction failed: {:?}", outcome.err()),
-                });
-            }
-
-            if let Err(message) = invariant(env, step) {
-                return Err(SequenceFailure {
-                    seed: self.seed,
-                    step,
-                    trace,
-                    message,
-                });
-            }
-        }
-        Ok(())
+        self.run_stateful(
+            env,
+            (),
+            |_, env, rng, step| generate(env, rng, step),
+            |_, env, step| invariant(env, step),
+        )
+        .map(|_| ())
     }
 
-    pub fn run_stateful<S, Setup, G, I>(
+    pub fn run_stateful<S, G, I>(
         &self,
         env: &mut FuzzEnv,
         mut state: S,
-        setup: Setup,
         mut generate: G,
         mut invariant: I,
     ) -> Result<S, SequenceFailure>
     where
-        Setup: FnOnce(&mut S, &mut FuzzEnv),
         G: FnMut(&mut S, &mut FuzzEnv, &mut StdRng, usize) -> Option<GeneratedStep>,
         I: FnMut(&S, &FuzzEnv, usize) -> Result<(), String>,
     {
-        setup(&mut state, env);
         let mut rng = StdRng::seed_from_u64(self.seed);
         let mut trace = Vec::new();
 
@@ -116,7 +90,7 @@ impl SequenceFuzzer {
                     seed: self.seed,
                     step,
                     trace,
-                    message: format!("transaction failed: {:?}", outcome.err()),
+                    message: format!("transaction failed: {:?}", outcome.as_ref().err()),
                 });
             }
 
@@ -131,8 +105,4 @@ impl SequenceFuzzer {
         }
         Ok(state)
     }
-}
-
-pub fn choose<'a, T>(rng: &mut StdRng, items: &'a [T]) -> &'a T {
-    &items[rng.gen_range(0..items.len())]
 }

@@ -96,7 +96,6 @@ fn stateful_runner_tracks_custom_state() {
         .run_stateful(
             &mut env,
             State::default(),
-            |_state, _env| {},
             |state, env, rng, step| {
                 let to = Pubkey::new_unique();
                 let amount = rng.gen_range(1..20);

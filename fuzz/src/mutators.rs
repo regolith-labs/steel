@@ -1,13 +1,13 @@
 use solana_sdk::{
     account::Account,
-    instruction::{AccountMeta, Instruction},
+    instruction::{AccountMeta, Instruction, InstructionError},
     pubkey::Pubkey,
     signature::Keypair,
     signer::Signer,
-    system_program,
+    transaction::TransactionError,
 };
 
-use crate::env::{FuzzEnv, TxOutcome};
+use crate::env::{FuzzEnv, TxOutcome, TxOutcomeExt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdversarialKind {
@@ -19,6 +19,20 @@ pub enum AdversarialKind {
     MissingWritable,
     Uninitialized,
     ClosedAccount,
+}
+
+impl AdversarialKind {
+    pub fn expected_error(self) -> Option<InstructionError> {
+        match self {
+            Self::OnCurveForPda | Self::NonCanonicalBump => Some(InstructionError::InvalidSeeds),
+            Self::WrongOwner => Some(InstructionError::IncorrectProgramId),
+            Self::MissingSigner => Some(InstructionError::MissingRequiredSignature),
+            Self::MissingWritable => Some(InstructionError::ReadonlyDataModified),
+            Self::Uninitialized => Some(InstructionError::UninitializedAccount),
+            Self::ClosedAccount => Some(InstructionError::InvalidAccountData),
+            Self::DuplicateMutable => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -54,25 +68,36 @@ impl AdversarialMutation {
 pub struct AdversarialSuite;
 
 impl AdversarialSuite {
-    pub fn on_curve_for_pda(ix: &Instruction, account_index: usize) -> AdversarialMutation {
+    pub fn on_curve_for_pda(
+        env: &FuzzEnv,
+        ix: &Instruction,
+        account_index: usize,
+    ) -> Option<AdversarialMutation> {
+        let original = ix.accounts.get(account_index)?.pubkey;
+        let live = env.get_account(&original)?;
         let substitute = Keypair::new();
+        let substitute_pubkey = substitute.pubkey();
         let mut instruction = ix.clone();
         let meta = &mut instruction.accounts[account_index];
         let is_writable = meta.is_writable;
         *meta = if is_writable {
-            AccountMeta::new(substitute.pubkey(), true)
+            AccountMeta::new(substitute_pubkey, true)
         } else {
-            AccountMeta::new_readonly(substitute.pubkey(), true)
+            AccountMeta::new_readonly(substitute_pubkey, true)
         };
-        AdversarialMutation {
+        Some(AdversarialMutation {
             kind: AdversarialKind::OnCurveForPda,
             instruction,
             extra_signers: vec![substitute],
-            account_overrides: vec![],
-        }
+            account_overrides: vec![(substitute_pubkey, live)],
+        })
     }
 
-    pub fn non_canonical_bump(ix: &Instruction, target: &PdaTarget) -> Option<AdversarialMutation> {
+    pub fn non_canonical_bump(
+        env: &FuzzEnv,
+        ix: &Instruction,
+        target: &PdaTarget,
+    ) -> Option<AdversarialMutation> {
         let (canonical, canonical_bump) = Pubkey::find_program_address(
             &target
                 .seeds_prefix
@@ -84,6 +109,7 @@ impl AdversarialSuite {
         if ix.accounts.get(target.account_index)?.pubkey != canonical {
             return None;
         }
+        let live = env.get_account(&canonical)?;
 
         let seed_refs: Vec<&[u8]> = target.seeds_prefix.iter().map(|s| s.as_slice()).collect();
         for bump in (0..canonical_bump).rev() {
@@ -91,30 +117,19 @@ impl AdversarialSuite {
             let bump_slice = [bump];
             seeds.push(&bump_slice);
             if let Ok(address) = Pubkey::create_program_address(&seeds, &target.program_id) {
-                if address != canonical {
-                    let mut instruction = ix.clone();
-                    let meta = &mut instruction.accounts[target.account_index];
-                    *meta = if meta.is_writable {
-                        AccountMeta::new(address, meta.is_signer)
-                    } else {
-                        AccountMeta::new_readonly(address, meta.is_signer)
-                    };
-                    return Some(AdversarialMutation {
-                        kind: AdversarialKind::NonCanonicalBump,
-                        instruction,
-                        extra_signers: vec![],
-                        account_overrides: vec![(
-                            address,
-                            Account {
-                                lamports: 1_000_000,
-                                data: vec![0; 8],
-                                owner: target.program_id,
-                                executable: false,
-                                rent_epoch: 0,
-                            },
-                        )],
-                    });
-                }
+                let mut instruction = ix.clone();
+                let meta = &mut instruction.accounts[target.account_index];
+                *meta = if meta.is_writable {
+                    AccountMeta::new(address, meta.is_signer)
+                } else {
+                    AccountMeta::new_readonly(address, meta.is_signer)
+                };
+                return Some(AdversarialMutation {
+                    kind: AdversarialKind::NonCanonicalBump,
+                    instruction,
+                    extra_signers: vec![],
+                    account_overrides: vec![(address, live.clone())],
+                });
             }
         }
         None
@@ -141,52 +156,29 @@ impl AdversarialSuite {
         }
     }
 
-    pub fn wrong_owner(
-        ix: &Instruction,
-        account_index: usize,
-        data: Vec<u8>,
-    ) -> AdversarialMutation {
-        let pubkey = ix.accounts[account_index].pubkey;
-        AdversarialMutation {
-            kind: AdversarialKind::WrongOwner,
-            instruction: ix.clone(),
-            extra_signers: vec![],
-            account_overrides: vec![(
-                pubkey,
-                Account {
-                    lamports: 1_000_000,
-                    data,
-                    owner: system_program::id(),
-                    executable: false,
-                    rent_epoch: 0,
-                },
-            )],
-        }
-    }
-
     pub fn wrong_owner_with(
+        env: &FuzzEnv,
         ix: &Instruction,
         account_index: usize,
         owner: Pubkey,
-        data: Vec<u8>,
-        lamports: u64,
-    ) -> AdversarialMutation {
-        let pubkey = ix.accounts[account_index].pubkey;
-        AdversarialMutation {
+    ) -> Option<AdversarialMutation> {
+        let pubkey = ix.accounts.get(account_index)?.pubkey;
+        let mut account = env.get_account(&pubkey)?;
+        account.owner = owner;
+        Some(AdversarialMutation {
             kind: AdversarialKind::WrongOwner,
             instruction: ix.clone(),
             extra_signers: vec![],
-            account_overrides: vec![(
-                pubkey,
-                Account {
-                    lamports,
-                    data,
-                    owner,
-                    executable: false,
-                    rent_epoch: 0,
-                },
-            )],
-        }
+            account_overrides: vec![(pubkey, account)],
+        })
+    }
+
+    pub fn wrong_owner(
+        env: &FuzzEnv,
+        ix: &Instruction,
+        account_index: usize,
+    ) -> Option<AdversarialMutation> {
+        Self::wrong_owner_with(env, ix, account_index, Pubkey::new_unique())
     }
 
     pub fn missing_signer(ix: &Instruction, account_index: usize) -> AdversarialMutation {
@@ -217,35 +209,59 @@ impl AdversarialSuite {
         }
     }
 
-    pub fn uninitialized(ix: &Instruction, account_index: usize) -> AdversarialMutation {
-        let pubkey = ix.accounts[account_index].pubkey;
-        AdversarialMutation {
+    pub fn uninitialized(
+        env: &FuzzEnv,
+        ix: &Instruction,
+        account_index: usize,
+    ) -> Option<AdversarialMutation> {
+        let pubkey = ix.accounts.get(account_index)?.pubkey;
+        let mut account = env.get_account(&pubkey)?;
+        account.data.fill(0);
+        Some(AdversarialMutation {
             kind: AdversarialKind::Uninitialized,
             instruction: ix.clone(),
             extra_signers: vec![],
-            account_overrides: vec![(pubkey, FuzzEnv::uninitialized_account())],
-        }
+            account_overrides: vec![(pubkey, account)],
+        })
     }
 
-    pub fn closed_account(ix: &Instruction, account_index: usize) -> AdversarialMutation {
-        let pubkey = ix.accounts[account_index].pubkey;
-        AdversarialMutation {
+    pub fn closed_account(
+        env: &FuzzEnv,
+        ix: &Instruction,
+        account_index: usize,
+    ) -> Option<AdversarialMutation> {
+        let pubkey = ix.accounts.get(account_index)?.pubkey;
+        let mut account = env.get_account(&pubkey)?;
+        account.lamports = 0;
+        Some(AdversarialMutation {
             kind: AdversarialKind::ClosedAccount,
             instruction: ix.clone(),
             extra_signers: vec![],
-            account_overrides: vec![(pubkey, FuzzEnv::closed_account())],
-        }
+            account_overrides: vec![(pubkey, account)],
+        })
     }
 
-    pub fn for_pda(ix: &Instruction, target: &PdaTarget) -> Vec<AdversarialMutation> {
+    pub fn for_pda(
+        env: &FuzzEnv,
+        ix: &Instruction,
+        target: &PdaTarget,
+    ) -> Vec<AdversarialMutation> {
         let mut cases = Vec::new();
-        cases.push(Self::on_curve_for_pda(ix, target.account_index));
-        if let Some(case) = Self::non_canonical_bump(ix, target) {
+        if let Some(case) = Self::on_curve_for_pda(env, ix, target.account_index) {
             cases.push(case);
         }
-        cases.push(Self::wrong_owner(ix, target.account_index, vec![0; 8]));
-        cases.push(Self::uninitialized(ix, target.account_index));
-        cases.push(Self::closed_account(ix, target.account_index));
+        if let Some(case) = Self::non_canonical_bump(env, ix, target) {
+            cases.push(case);
+        }
+        if let Some(case) = Self::wrong_owner(env, ix, target.account_index) {
+            cases.push(case);
+        }
+        if let Some(case) = Self::uninitialized(env, ix, target.account_index) {
+            cases.push(case);
+        }
+        if let Some(case) = Self::closed_account(env, ix, target.account_index) {
+            cases.push(case);
+        }
         if ix.accounts[target.account_index].is_signer {
             cases.push(Self::missing_signer(ix, target.account_index));
         }
@@ -253,6 +269,16 @@ impl AdversarialSuite {
             cases.push(Self::missing_writable(ix, target.account_index));
         }
         cases
+    }
+}
+
+pub fn instruction_error(outcome: &TxOutcome) -> Option<InstructionError> {
+    match outcome {
+        Err(failed) => match &failed.err {
+            TransactionError::InstructionError(_, err) => Some(err.clone()),
+            _ => None,
+        },
+        Ok(_) => None,
     }
 }
 
@@ -282,7 +308,7 @@ pub fn assert_all_rejected(
         for (pubkey, original) in originals {
             match original {
                 Some(account) => env.set_account(pubkey, account),
-                None => env.set_account(pubkey, FuzzEnv::uninitialized_account()),
+                None => env.set_account(pubkey, FuzzEnv::closed_account()),
             }
         }
 
@@ -291,6 +317,18 @@ pub fn assert_all_rejected(
                 "adversarial mutation succeeded (expected reject): {}",
                 mutation.label()
             ));
+        }
+
+        if let Some(expected) = mutation.kind.expected_error() {
+            let actual = instruction_error(&outcome);
+            if actual.as_ref() != Some(&expected) {
+                return Err(format!(
+                    "adversarial mutation {} returned {:?}, expected InstructionError::{:?}",
+                    mutation.label(),
+                    actual,
+                    expected
+                ));
+            }
         }
     }
     Ok(())
@@ -315,11 +353,13 @@ mod tests {
 
     #[test]
     fn on_curve_replaces_pda_with_keypair() {
+        let mut env = FuzzEnv::new();
         let program_id = Pubkey::new_unique();
-        let (pda, _) = Pubkey::find_program_address(&[b"vault"], &program_id);
+        let (pda, _) = env.create_pda_account(&program_id, &[b"vault"], 8, 0);
+        let live = env.get_account(&pda).unwrap();
         let authority = Pubkey::new_unique();
         let ix = sample_ix(program_id, pda, authority);
-        let mutation = AdversarialSuite::on_curve_for_pda(&ix, 1);
+        let mutation = AdversarialSuite::on_curve_for_pda(&env, &ix, 1).unwrap();
         assert_eq!(mutation.kind, AdversarialKind::OnCurveForPda);
         assert_ne!(mutation.instruction.accounts[1].pubkey, pda);
         assert!(mutation.instruction.accounts[1].is_signer);
@@ -328,22 +368,27 @@ mod tests {
             mutation.instruction.accounts[1].pubkey,
             mutation.extra_signers[0].pubkey()
         );
+        assert_eq!(mutation.account_overrides[0].1.data, live.data);
+        assert_eq!(mutation.account_overrides[0].1.owner, program_id);
     }
 
     #[test]
-    fn non_canonical_bump_differs_from_canonical() {
+    fn non_canonical_bump_copies_live_account_data() {
+        let mut env = FuzzEnv::new();
         let program_id = Pubkey::new_unique();
-        let (pda, bump) = Pubkey::find_program_address(&[b"vault"], &program_id);
+        let (pda, _) = env.create_pda_account(&program_id, &[b"vault"], 8, 0);
+        let live = env.get_account(&pda).unwrap();
         let ix = sample_ix(program_id, pda, Pubkey::new_unique());
         let target = PdaTarget {
             account_index: 1,
             program_id,
             seeds_prefix: vec![b"vault".to_vec()],
         };
-        let mutation = AdversarialSuite::non_canonical_bump(&ix, &target).expect("bump");
+        let mutation = AdversarialSuite::non_canonical_bump(&env, &ix, &target).expect("bump");
         assert_eq!(mutation.kind, AdversarialKind::NonCanonicalBump);
         assert_ne!(mutation.instruction.accounts[1].pubkey, pda);
-        assert!(bump > 0 || mutation.instruction.accounts[1].pubkey != pda);
+        assert_eq!(mutation.account_overrides[0].1.data, live.data);
+        assert_eq!(mutation.account_overrides[0].1.owner, live.owner);
     }
 
     #[test]
@@ -382,35 +427,45 @@ mod tests {
     }
 
     #[test]
-    fn uninitialized_and_closed_override_account_state() {
+    fn uninitialized_zeros_program_owned_data() {
+        let mut env = FuzzEnv::new();
         let program_id = Pubkey::new_unique();
-        let key = Pubkey::new_unique();
-        let ix = Instruction {
-            program_id,
-            accounts: vec![AccountMeta::new(key, false)],
-            data: vec![],
-        };
-        let uninit = AdversarialSuite::uninitialized(&ix, 0);
-        assert_eq!(uninit.account_overrides[0].0, key);
-        assert!(uninit.account_overrides[0].1.lamports > 0);
-        assert!(uninit.account_overrides[0].1.data.is_empty());
-
-        let closed = AdversarialSuite::closed_account(&ix, 0);
-        assert_eq!(closed.account_overrides[0].1.owner, system_program::id());
-        assert_eq!(closed.account_overrides[0].1.lamports, 0);
+        let (pda, _) = env.create_pda_account(&program_id, &[b"vault"], 8, 0);
+        let before = env.get_account(&pda).unwrap();
+        assert_eq!(before.data[0], 1);
+        let ix = sample_ix(program_id, pda, Pubkey::new_unique());
+        let mutation = AdversarialSuite::uninitialized(&env, &ix, 1).unwrap();
+        assert_eq!(mutation.kind, AdversarialKind::Uninitialized);
+        assert_eq!(mutation.account_overrides[0].1.owner, program_id);
+        assert_eq!(mutation.account_overrides[0].1.lamports, before.lamports);
+        assert!(mutation.account_overrides[0].1.data.iter().all(|&b| b == 0));
     }
 
     #[test]
-    fn wrong_owner_sets_system_owner() {
+    fn closed_account_zeros_only_lamports() {
+        let mut env = FuzzEnv::new();
         let program_id = Pubkey::new_unique();
-        let key = Pubkey::new_unique();
-        let ix = Instruction {
-            program_id,
-            accounts: vec![AccountMeta::new(key, false)],
-            data: vec![],
-        };
-        let mutation = AdversarialSuite::wrong_owner(&ix, 0, vec![9, 9]);
-        assert_eq!(mutation.account_overrides[0].1.owner, system_program::id());
-        assert_eq!(mutation.account_overrides[0].1.data, vec![9, 9]);
+        let (pda, _) = env.create_pda_account(&program_id, &[b"vault"], 8, 0);
+        let before = env.get_account(&pda).unwrap();
+        let ix = sample_ix(program_id, pda, Pubkey::new_unique());
+        let mutation = AdversarialSuite::closed_account(&env, &ix, 1).unwrap();
+        assert_eq!(mutation.kind, AdversarialKind::ClosedAccount);
+        assert_eq!(mutation.account_overrides[0].1.lamports, 0);
+        assert_eq!(mutation.account_overrides[0].1.owner, before.owner);
+        assert_eq!(mutation.account_overrides[0].1.data, before.data);
+    }
+
+    #[test]
+    fn wrong_owner_changes_only_owner() {
+        let mut env = FuzzEnv::new();
+        let program_id = Pubkey::new_unique();
+        let (pda, _) = env.create_pda_account(&program_id, &[b"vault"], 8, 0);
+        let before = env.get_account(&pda).unwrap();
+        let foreign = Pubkey::new_unique();
+        let ix = sample_ix(program_id, pda, Pubkey::new_unique());
+        let mutation = AdversarialSuite::wrong_owner_with(&env, &ix, 1, foreign).unwrap();
+        assert_eq!(mutation.account_overrides[0].1.owner, foreign);
+        assert_eq!(mutation.account_overrides[0].1.data, before.data);
+        assert_eq!(mutation.account_overrides[0].1.lamports, before.lamports);
     }
 }

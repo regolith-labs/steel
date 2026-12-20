@@ -4,13 +4,13 @@ mod env;
 mod mutators;
 mod sequence;
 
-pub use env::{FuzzEnv, TxOutcome};
+pub use env::{FuzzEnv, TxOutcome, TxOutcomeExt};
 pub use mutators::{
-    assert_all_rejected, AdversarialKind, AdversarialMutation, AdversarialSuite, PdaTarget,
+    assert_all_rejected, instruction_error, AdversarialKind, AdversarialMutation, AdversarialSuite,
+    PdaTarget,
 };
-pub use sequence::{choose, GeneratedStep, SequenceFailure, SequenceFuzzer};
+pub use sequence::{GeneratedStep, SequenceFailure, SequenceFuzzer};
 
 pub use litesvm::{types::TransactionResult, LiteSVM};
-pub use proptest;
 pub use rand;
 pub use solana_sdk;

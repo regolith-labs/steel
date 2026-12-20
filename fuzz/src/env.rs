@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
+use litesvm::types::TransactionResult;
 use litesvm::LiteSVM;
 use solana_program::program_pack::Pack;
 use solana_sdk::{
@@ -11,42 +11,20 @@ use solana_sdk::{
 };
 use spl_associated_token_account::get_associated_token_address;
 
-#[derive(Debug)]
-pub enum TxOutcome {
-    Success(TransactionMetadata),
-    Failed(FailedTransactionMetadata),
+pub type TxOutcome = TransactionResult;
+
+pub trait TxOutcomeExt {
+    fn succeeded(&self) -> bool;
+    fn failed(&self) -> bool;
 }
 
-impl TxOutcome {
-    pub fn succeeded(&self) -> bool {
-        matches!(self, Self::Success(_))
+impl TxOutcomeExt for TxOutcome {
+    fn succeeded(&self) -> bool {
+        self.is_ok()
     }
 
-    pub fn failed(&self) -> bool {
-        matches!(self, Self::Failed(_))
-    }
-
-    pub fn err(&self) -> Option<&FailedTransactionMetadata> {
-        match self {
-            Self::Failed(err) => Some(err),
-            Self::Success(_) => None,
-        }
-    }
-
-    pub fn meta(&self) -> &TransactionMetadata {
-        match self {
-            Self::Success(meta) => meta,
-            Self::Failed(err) => &err.meta,
-        }
-    }
-}
-
-impl From<litesvm::types::TransactionResult> for TxOutcome {
-    fn from(value: litesvm::types::TransactionResult) -> Self {
-        match value {
-            Ok(meta) => Self::Success(meta),
-            Err(err) => Self::Failed(err),
-        }
+    fn failed(&self) -> bool {
+        self.is_err()
     }
 }
 
@@ -105,7 +83,7 @@ impl FuzzEnv {
     }
 
     pub fn airdrop(&mut self, pubkey: &Pubkey, lamports: u64) -> TxOutcome {
-        self.svm.airdrop(pubkey, lamports).into()
+        self.svm.airdrop(pubkey, lamports)
     }
 
     pub fn set_account(&mut self, pubkey: Pubkey, account: Account) {
@@ -119,7 +97,7 @@ impl FuzzEnv {
     pub fn create_account(&mut self, owner: Pubkey, data_len: usize, lamports: u64) -> Keypair {
         let keypair = Keypair::new();
         let lamports = if lamports == 0 {
-            self.svm.minimum_balance_for_rent_exemption(data_len).max(1)
+            self.svm.minimum_balance_for_rent_exemption(data_len)
         } else {
             lamports
         };
@@ -145,15 +123,19 @@ impl FuzzEnv {
     ) -> (Pubkey, u8) {
         let (address, bump) = Pubkey::find_program_address(seeds, program_id);
         let lamports = if lamports == 0 {
-            self.svm.minimum_balance_for_rent_exemption(data_len).max(1)
+            self.svm.minimum_balance_for_rent_exemption(data_len)
         } else {
             lamports
         };
+        let mut data = vec![0; data_len];
+        if let Some(byte) = data.first_mut() {
+            *byte = 1;
+        }
         self.set_account(
             address,
             Account {
                 lamports,
-                data: vec![0; data_len],
+                data,
                 owner: *program_id,
                 executable: false,
                 rent_epoch: 0,
@@ -190,7 +172,7 @@ impl FuzzEnv {
         assert!(
             outcome.succeeded(),
             "initialize_mint failed: {:?}",
-            outcome.err()
+            outcome.as_ref().err()
         );
         mint
     }
@@ -207,7 +189,7 @@ impl FuzzEnv {
         assert!(
             outcome.succeeded(),
             "create_ata failed: {:?}",
-            outcome.err()
+            outcome.as_ref().err()
         );
         ata
     }
@@ -251,36 +233,16 @@ impl FuzzEnv {
         self.svm.expire_blockhash();
         let message = Message::new(instructions, Some(&self.payer.pubkey()));
         let tx = Transaction::new(&all_signers, message, self.svm.latest_blockhash());
-        self.svm.send_transaction(tx).into()
+        self.svm.send_transaction(tx)
     }
 
     pub fn execute_instruction(&mut self, ix: Instruction, signers: &[&Keypair]) -> TxOutcome {
         self.execute(&[ix], signers)
     }
 
-    pub fn system_owned_account(data: Vec<u8>, lamports: u64) -> Account {
-        Account {
-            lamports: lamports.max(1),
-            data,
-            owner: system_program::id(),
-            executable: false,
-            rent_epoch: 0,
-        }
-    }
-
     pub fn closed_account() -> Account {
         Account {
             lamports: 0,
-            data: vec![],
-            owner: system_program::id(),
-            executable: false,
-            rent_epoch: 0,
-        }
-    }
-
-    pub fn uninitialized_account() -> Account {
-        Account {
-            lamports: 1_000_000,
             data: vec![],
             owner: system_program::id(),
             executable: false,
