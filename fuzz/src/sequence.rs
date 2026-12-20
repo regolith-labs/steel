@@ -2,7 +2,7 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 use solana_sdk::signature::Keypair;
 
-use crate::env::{FuzzEnv, TxOutcome, TxOutcomeExt};
+use crate::env::{FuzzEnv, TxOutcome};
 
 #[derive(Debug)]
 pub struct GeneratedStep {
@@ -85,7 +85,7 @@ impl SequenceFuzzer {
 
             let signer_refs: Vec<&Keypair> = generated.signers.iter().collect();
             let outcome: TxOutcome = env.execute(&generated.instructions, &signer_refs);
-            if outcome.failed() {
+            if outcome.is_err() {
                 return Err(SequenceFailure {
                     seed: self.seed,
                     step,

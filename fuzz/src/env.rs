@@ -13,21 +13,6 @@ use spl_associated_token_account::get_associated_token_address;
 
 pub type TxOutcome = TransactionResult;
 
-pub trait TxOutcomeExt {
-    fn succeeded(&self) -> bool;
-    fn failed(&self) -> bool;
-}
-
-impl TxOutcomeExt for TxOutcome {
-    fn succeeded(&self) -> bool {
-        self.is_ok()
-    }
-
-    fn failed(&self) -> bool {
-        self.is_err()
-    }
-}
-
 pub struct FuzzEnv {
     svm: LiteSVM,
     payer: Keypair,
@@ -170,7 +155,7 @@ impl FuzzEnv {
         .expect("initialize_mint");
         let outcome = self.execute(&[ix], &[]);
         assert!(
-            outcome.succeeded(),
+            outcome.is_ok(),
             "initialize_mint failed: {:?}",
             outcome.as_ref().err()
         );
@@ -187,7 +172,7 @@ impl FuzzEnv {
         );
         let outcome = self.execute(&[ix], &[]);
         assert!(
-            outcome.succeeded(),
+            outcome.is_ok(),
             "create_ata failed: {:?}",
             outcome.as_ref().err()
         );

@@ -10,7 +10,7 @@ use solana_sdk::{
 };
 use steel_fuzz::{
     assert_all_rejected, instruction_error, AdversarialKind, AdversarialMutation, AdversarialSuite,
-    FuzzEnv, PdaTarget, TxOutcomeExt,
+    FuzzEnv, PdaTarget,
 };
 
 const PROGRAM_CU: u64 = 1_000;
@@ -29,13 +29,10 @@ declare_process_instruction!(ValidatingProgram, PROGRAM_CU, |invoke_context| {
 
     let vault = instruction_context.try_borrow_instruction_account(transaction_context, 1)?;
     if !vault.is_writable() {
-        return Err(InstructionError::ReadonlyDataModified);
+        return Err(InstructionError::Immutable);
     }
     if vault.get_owner() != &program_id {
-        return Err(InstructionError::IncorrectProgramId);
-    }
-    if vault.get_lamports() == 0 {
-        return Err(InstructionError::InvalidAccountData);
+        return Err(InstructionError::InvalidAccountOwner);
     }
     let vault_key = *vault.get_key();
     let disc = vault.get_data().first().copied();
@@ -46,7 +43,7 @@ declare_process_instruction!(ValidatingProgram, PROGRAM_CU, |invoke_context| {
         return Err(InstructionError::InvalidSeeds);
     }
     if disc != Some(VAULT_DISC) {
-        return Err(InstructionError::UninitializedAccount);
+        return Err(InstructionError::InvalidAccountData);
     }
 
     let mut vault = instruction_context.try_borrow_instruction_account(transaction_context, 1)?;
@@ -70,22 +67,18 @@ declare_process_instruction!(NoOwnerCheckProgram, PROGRAM_CU, |invoke_context| {
 
     let vault = instruction_context.try_borrow_instruction_account(transaction_context, 1)?;
     if !vault.is_writable() {
-        return Err(InstructionError::ReadonlyDataModified);
+        return Err(InstructionError::Immutable);
     }
     let vault_key = *vault.get_key();
     let disc = vault.get_data().first().copied();
-    let lamports = vault.get_lamports();
     drop(vault);
 
     let (expected, _bump) = Pubkey::find_program_address(&[b"vault"], &program_id);
     if vault_key != expected {
         return Err(InstructionError::InvalidSeeds);
     }
-    if lamports == 0 {
-        return Err(InstructionError::InvalidAccountData);
-    }
     if disc != Some(VAULT_DISC) {
-        return Err(InstructionError::UninitializedAccount);
+        return Err(InstructionError::InvalidAccountData);
     }
     Ok(())
 });
@@ -115,7 +108,7 @@ fn setup_validating_env() -> (FuzzEnv, Pubkey, Pubkey, Keypair) {
     let program_id = Pubkey::new_unique();
     add_builtin(&mut env, program_id, ValidatingProgram::vm);
     let authority = Keypair::new();
-    assert!(env.airdrop(&authority.pubkey(), 1_000_000).succeeded());
+    assert!(env.airdrop(&authority.pubkey(), 1_000_000).is_ok());
     let (vault, _) = env.create_pda_account(&program_id, &[b"vault"], 8, 0);
     (env, program_id, vault, authority)
 }
@@ -143,7 +136,7 @@ fn fuzz_env_executes_system_transfer() {
         )],
         &[],
     );
-    assert!(outcome.succeeded(), "{:?}", outcome.as_ref().err());
+    assert!(outcome.is_ok(), "{:?}", outcome.as_ref().err());
     assert_eq!(env.get_account(&to.pubkey()).unwrap().lamports, 1_000);
 }
 
@@ -173,7 +166,7 @@ fn validating_program_accepts_canonical_accounts() {
         valid_ix(program_id, authority.pubkey(), vault),
         &[&authority],
     );
-    assert!(outcome.succeeded(), "{:?}", outcome.as_ref().err());
+    assert!(outcome.is_ok(), "{:?}", outcome.as_ref().err());
     assert_eq!(env.get_account(&vault).unwrap().data[1], 1);
 }
 
@@ -213,7 +206,7 @@ fn wrong_owner_succeeds_without_program_owner_check() {
     let program_id = Pubkey::new_unique();
     add_builtin(&mut env, program_id, NoOwnerCheckProgram::vm);
     let authority = Keypair::new();
-    assert!(env.airdrop(&authority.pubkey(), 1_000_000).succeeded());
+    assert!(env.airdrop(&authority.pubkey(), 1_000_000).is_ok());
     let (vault, _) = env.create_pda_account(&program_id, &[b"vault"], 8, 0);
     let ix = valid_ix(program_id, authority.pubkey(), vault);
 
@@ -223,13 +216,13 @@ fn wrong_owner_succeeds_without_program_owner_check() {
     }
     let outcome = env.execute_instruction(mutation.instruction, &[&authority]);
     assert!(
-        outcome.succeeded(),
+        outcome.is_ok(),
         "foreign owner with real data must reach the program; without an owner check it must succeed: {:?}",
         outcome.as_ref().err()
     );
     assert_ne!(
         instruction_error(&outcome),
-        Some(InstructionError::IncorrectProgramId)
+        Some(InstructionError::InvalidAccountOwner)
     );
 }
 
@@ -253,7 +246,7 @@ fn missing_signer_on_transfer_is_rejected() {
     let mut env = FuzzEnv::new();
     let from = Keypair::new();
     let to = Keypair::new();
-    assert!(env.airdrop(&from.pubkey(), 1_000_000).succeeded());
+    assert!(env.airdrop(&from.pubkey(), 1_000_000).is_ok());
     let ix = system_instruction::transfer(&from.pubkey(), &to.pubkey(), 10);
     let mutation = AdversarialSuite::missing_signer(&ix, 0);
     assert_all_rejected(&mut env, &[mutation], &[&from]).expect("missing signer must fail");

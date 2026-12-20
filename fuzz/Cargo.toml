@@ -15,6 +15,7 @@ litesvm = "=0.5.0"
 rand = "0.8"
 spl-associated-token-account.workspace = true
 spl-token.workspace = true
+steel = { path = "../lib" }
 
 # litesvm 0.5.0 declares solana deps as "2.1.10" (caret → 2.x). Tilde pins stay on
 # 2.1.x so Cargo does not float to 2.2, while consumers on 2.1.15+ can unify upward.

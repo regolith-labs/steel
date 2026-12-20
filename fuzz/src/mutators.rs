@@ -7,7 +7,7 @@ use solana_sdk::{
     transaction::TransactionError,
 };
 
-use crate::env::{FuzzEnv, TxOutcome, TxOutcomeExt};
+use crate::env::{FuzzEnv, TxOutcome};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdversarialKind {
@@ -22,15 +22,17 @@ pub enum AdversarialKind {
 }
 
 impl AdversarialKind {
+    /// Errors matching Steel's `AccountInfoValidation` helpers in
+    /// `lib/src/account/validation.rs`. `ClosedAccount` is within-transaction
+    /// only and has no suite expectation.
     pub fn expected_error(self) -> Option<InstructionError> {
         match self {
             Self::OnCurveForPda | Self::NonCanonicalBump => Some(InstructionError::InvalidSeeds),
-            Self::WrongOwner => Some(InstructionError::IncorrectProgramId),
+            Self::WrongOwner => Some(InstructionError::InvalidAccountOwner),
             Self::MissingSigner => Some(InstructionError::MissingRequiredSignature),
-            Self::MissingWritable => Some(InstructionError::ReadonlyDataModified),
-            Self::Uninitialized => Some(InstructionError::UninitializedAccount),
-            Self::ClosedAccount => Some(InstructionError::InvalidAccountData),
-            Self::DuplicateMutable => None,
+            Self::MissingWritable => Some(InstructionError::Immutable),
+            Self::Uninitialized => Some(InstructionError::InvalidAccountData),
+            Self::ClosedAccount | Self::DuplicateMutable => None,
         }
     }
 }
@@ -259,9 +261,6 @@ impl AdversarialSuite {
         if let Some(case) = Self::uninitialized(env, ix, target.account_index) {
             cases.push(case);
         }
-        if let Some(case) = Self::closed_account(env, ix, target.account_index) {
-            cases.push(case);
-        }
         if ix.accounts[target.account_index].is_signer {
             cases.push(Self::missing_signer(ix, target.account_index));
         }
@@ -312,7 +311,7 @@ pub fn assert_all_rejected(
             }
         }
 
-        if outcome.succeeded() {
+        if outcome.is_ok() {
             return Err(format!(
                 "adversarial mutation succeeded (expected reject): {}",
                 mutation.label()
@@ -450,6 +449,7 @@ mod tests {
         let ix = sample_ix(program_id, pda, Pubkey::new_unique());
         let mutation = AdversarialSuite::closed_account(&env, &ix, 1).unwrap();
         assert_eq!(mutation.kind, AdversarialKind::ClosedAccount);
+        assert_eq!(mutation.kind.expected_error(), None);
         assert_eq!(mutation.account_overrides[0].1.lamports, 0);
         assert_eq!(mutation.account_overrides[0].1.owner, before.owner);
         assert_eq!(mutation.account_overrides[0].1.data, before.data);
@@ -467,5 +467,126 @@ mod tests {
         assert_eq!(mutation.account_overrides[0].1.owner, foreign);
         assert_eq!(mutation.account_overrides[0].1.data, before.data);
         assert_eq!(mutation.account_overrides[0].1.lamports, before.lamports);
+    }
+
+    #[test]
+    fn expected_errors_match_steel_account_info_validation() {
+        use solana_program::{
+            account_info::AccountInfo, program_error::ProgramError, pubkey::Pubkey,
+        };
+        use steel::{AccountInfoValidation, Discriminator};
+
+        fn to_ix(err: ProgramError) -> InstructionError {
+            match err {
+                ProgramError::InvalidAccountOwner => InstructionError::InvalidAccountOwner,
+                ProgramError::Immutable => InstructionError::Immutable,
+                ProgramError::InvalidAccountData => InstructionError::InvalidAccountData,
+                ProgramError::InvalidSeeds => InstructionError::InvalidSeeds,
+                ProgramError::MissingRequiredSignature => {
+                    InstructionError::MissingRequiredSignature
+                }
+                other => panic!("unexpected ProgramError from Steel validation: {other:?}"),
+            }
+        }
+
+        struct Counter;
+        impl Discriminator for Counter {
+            fn discriminator() -> u8 {
+                1
+            }
+        }
+
+        let program = Pubkey::new_unique();
+        let key = Pubkey::new_unique();
+        let foreign = Pubkey::new_unique();
+
+        let mut lamports = 1u64;
+        let mut data = [0u8; 9];
+        let wrong_owner = AccountInfo::new(
+            &key,
+            false,
+            true,
+            &mut lamports,
+            &mut data,
+            &foreign,
+            false,
+            0,
+        );
+        assert_eq!(
+            to_ix(wrong_owner.has_owner(&program).unwrap_err()),
+            AdversarialKind::WrongOwner.expected_error().unwrap()
+        );
+
+        let mut lamports = 1u64;
+        let mut data = [0u8; 9];
+        let not_writable = AccountInfo::new(
+            &key,
+            false,
+            false,
+            &mut lamports,
+            &mut data,
+            &program,
+            false,
+            0,
+        );
+        assert_eq!(
+            to_ix(not_writable.is_writable().unwrap_err()),
+            AdversarialKind::MissingWritable.expected_error().unwrap()
+        );
+
+        let mut lamports = 1u64;
+        let mut data = [0u8; 9];
+        let uninit = AccountInfo::new(
+            &key,
+            false,
+            true,
+            &mut lamports,
+            &mut data,
+            &program,
+            false,
+            0,
+        );
+        assert_eq!(
+            to_ix(uninit.is_type::<Counter>(&program).unwrap_err()),
+            AdversarialKind::Uninitialized.expected_error().unwrap()
+        );
+
+        let mut lamports = 1u64;
+        let mut data = [1u8; 9];
+        let not_signer = AccountInfo::new(
+            &key,
+            false,
+            true,
+            &mut lamports,
+            &mut data,
+            &program,
+            false,
+            0,
+        );
+        assert_eq!(
+            to_ix(not_signer.is_signer().unwrap_err()),
+            AdversarialKind::MissingSigner.expected_error().unwrap()
+        );
+
+        let mut lamports = 1u64;
+        let mut data = [1u8; 9];
+        let wrong_seeds = AccountInfo::new(
+            &key,
+            false,
+            true,
+            &mut lamports,
+            &mut data,
+            &program,
+            false,
+            0,
+        );
+        assert_eq!(
+            to_ix(wrong_seeds.has_seeds(&[b"vault"], &program).unwrap_err()),
+            AdversarialKind::OnCurveForPda.expected_error().unwrap()
+        );
+        assert_eq!(
+            AdversarialKind::OnCurveForPda.expected_error(),
+            AdversarialKind::NonCanonicalBump.expected_error()
+        );
     }
 }
